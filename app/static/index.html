@@ -1,0 +1,2065 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Datekeeper</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/brand/icon-64.png" id="favicon">
+<link rel="apple-touch-icon" href="/brand/icon-180.png" id="touchIcon">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<style id="bgcss"></style>
+<script>
+/* this browser's colours and layout (Customize screen), applied before the first paint so nothing flashes */
+try {
+  const s = JSON.parse(localStorage.getItem('dk-look') || '{}') || {}, r = document.documentElement;
+  for (const [k, v] of Object.entries(s)) {
+    if (k === 'theme') { if (v === 'light' || v === 'dark') r.dataset.theme = v; }
+    else if (k === 'alpha') r.style.setProperty('--panel-alpha', v + '%');
+    else if (k === 'radius') r.style.setProperty('--radius', v + 'px');
+    else r.style.setProperty('--' + k, v);
+  }
+} catch (e) {}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<script>
+// ?debug=1 prints any script error on screen (for testing without a developer console)
+if (location.search.includes('debug=1')) {
+  const show = msg => { const d = document.createElement('pre'); d.style.cssText = 'position:fixed;z-index:99999;left:0;right:0;bottom:0;margin:0;padding:8px;background:#900;color:#fff;font:12px monospace;white-space:pre-wrap'; d.textContent = msg; document.body.append(d); };
+  addEventListener('error', e => show(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+  addEventListener('unhandledrejection', e => show('Promise: ' + (e.reason && e.reason.message || e.reason)));
+}
+</script>
+<style>
+  /* ===== design tokens ===== */
+  :root {
+    /* the accent follows the mode: orange for the calendar, green for food (so the two can't be mistaken) */
+    --calacc:#e88426; --calaccfg:#1a1a1a; --foodacc:#2f9e5b; --foodaccfg:#ffffff;
+    --accent:var(--calacc); --accent-fg:var(--calaccfg); --dim:0;
+    --bg:#f4f2ee; --surface:#ffffff; --surface-2:#f8f6f3; --fg:#1f1c19; --muted:#6b645c; --line:#e3ddd5; --line-strong:#d2cbc1;
+    --danger:#c0392b; --warn:#d98200; --ok:#2f9e5b;
+    --accent-soft:color-mix(in srgb, var(--accent) 14%, transparent);
+    --panel:var(--surface); --panel-alpha:85%; --bg-image:none;
+    --radius:14px; --radius-sm:calc(var(--radius) * .65);
+    --shadow:0 1px 2px rgba(30,20,10,.05), 0 4px 16px rgba(30,20,10,.05);
+    --shadow-lg:0 12px 40px rgba(20,12,4,.18);
+    --font:ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a;
+      --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); --shadow-lg:0 12px 40px rgba(0,0,0,.55);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); --shadow-lg:0 12px 40px rgba(0,0,0,.55);
+    color-scheme: dark;
+  }
+
+  html[data-mode="food"] { --accent:var(--foodacc); --accent-fg:var(--foodaccfg); }
+  [hidden] { display:none !important; }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body {
+    margin:0; padding:14px; min-height:100vh; display:flex; flex-direction:column; gap:14px;
+    font:14px/1.45 var(--font); color:var(--fg); -webkit-font-smoothing:antialiased;
+    background-color:var(--bg);
+    /* "Fade the background picture": a veil of the page colour over it */
+    background-image:linear-gradient(color-mix(in srgb, var(--bg) calc(var(--dim) * 100%), transparent), color-mix(in srgb, var(--bg) calc(var(--dim) * 100%), transparent)), var(--bg-image);
+    background-size:cover; background-position:center; background-attachment:fixed;
+  }
+  .panel {
+    background:color-mix(in srgb, var(--surface) var(--panel-alpha), transparent);
+    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    border:1px solid var(--line); border-radius:var(--radius); padding:16px; box-shadow:var(--shadow);
+  }
+  svg.i { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-4px; }
+
+  /* ===== top bar ===== */
+  #topbar { display:flex; align-items:center; gap:12px; padding:8px 10px; position:sticky; top:8px; z-index:30; }
+  .brand { display:flex; align-items:center; gap:10px; min-width:0; }
+  .logo { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; flex:none;
+          background:var(--accent); color:var(--accent-fg); box-shadow:inset 0 -2px 0 rgba(0,0,0,.12); }
+  .logo svg { width:18px; height:18px; }
+  h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.01em; white-space:nowrap; }
+  h2 { margin:0 0 10px; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+  h3 { margin:0 0 4px; font-size:16px; }
+  .muted { color:var(--muted); font-size:13px; }
+  button.icon { width:36px; height:36px; padding:0; display:grid; place-items:center; flex:none; border-color:transparent; background:transparent; }
+  button.icon:hover { background:var(--surface-2); border-color:var(--line); }
+
+  .search { position:relative; flex:1; max-width:560px; margin-left:auto; display:flex; align-items:center; gap:0;
+            background:var(--surface-2); border:1px solid var(--line); border-radius:11px; padding-left:10px; }
+  .search:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  .search > svg.i { color:var(--muted); }
+  .search select, .search input { border:0; background:transparent; box-shadow:none !important; outline:none !important; }
+  .search select { width:auto; flex:none; color:var(--muted); font-size:13px; padding-right:4px; order:3; border-left:1px solid var(--line); border-radius:0; }
+  .search input { flex:1; min-width:0; padding:8px 8px; }
+  .results {
+    position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:40; max-height:min(60vh, 520px); overflow:auto;
+    background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow-lg); padding:4px;
+  }
+  .result { display:block; width:100%; text-align:left; border:0; border-radius:8px; padding:9px 10px; background:transparent; }
+  .result:hover, .result:focus-visible { background:var(--accent-soft); outline:none; }
+  .result .t { font-weight:600; overflow-wrap:anywhere; }
+  .result .m { color:var(--muted); font-size:12px; margin-top:2px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; display:inline-block; }
+  .results .none { padding:12px; color:var(--muted); }
+
+  /* ===== Calendar | Food switch ===== */
+  html[data-mode="food"] .cal-only { display:none !important; }
+  html:not([data-mode="food"]) .food-only { display:none !important; }
+  .modes { display:flex; flex:none; padding:3px; gap:2px; background:var(--surface-2); border:1px solid var(--line); border-radius:11px; }
+  .modes button { border:0; border-radius:8px; padding:5px 12px; font-size:13px; font-weight:550; color:var(--muted); background:transparent; display:flex; align-items:center; gap:6px; }
+  .modes button:hover { color:var(--fg); }
+  .modes button[aria-selected=true] { background:var(--surface); color:var(--fg); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .modes button[aria-selected=true] svg.i { color:var(--accent); }
+  .badge { display:inline-block; min-width:18px; padding:0 5px; border-radius:999px; background:var(--danger); color:#fff; font-size:11px; font-weight:700; line-height:18px; text-align:center; }
+
+  /* ===== layout & side window ===== */
+  .layout { display:flex; gap:14px; align-items:flex-start; width:100%; }
+  main { flex:1; min-width:0; }
+  #side { width:244px; flex:none; display:flex; flex-direction:column; gap:12px; position:sticky; top:76px; }
+  #side.collapsed { display:none; }   /* the calendar then runs the full width */
+  #side .panel { padding:14px; }
+  #side label { margin:8px 0 3px; font-size:11.5px; }
+  #side select { font-size:13px; }
+  #side h2 { margin:0 0 8px; }
+  #side .stack { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+  #side .stack > * { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; }
+  #side .stack .primary { padding:9px 12px; }
+  #side .src { margin:6px 0; gap:8px; }
+  #side .src input[type=color] { width:20px; height:20px; border-radius:50%; }
+  #side .err { margin-left:28px; }
+  #sideScrim { display:none; }
+
+  /* priority: urgent = red "!" and a stronger box; routine = quieter */
+  .urgent-mark { display:inline-grid; place-items:center; width:15px; height:15px; margin-right:5px; border-radius:50%; vertical-align:1px;
+                 background:var(--danger); color:#fff; font-size:10.5px; font-weight:800; line-height:1; flex:none; }
+  .fc .ev.prio-high.fc-daygrid-block-event, .fc .ev.prio-high.fc-timegrid-event {
+    background:color-mix(in srgb, var(--ev) 26%, var(--surface)) !important; font-weight:600; }
+  .fc .ev.prio-low { opacity:.62; }
+  .fc .ev.prio-low:hover { opacity:1; }
+  .ag-item.prio-low { opacity:.62; }
+  .prio-pill { display:inline-block; width:fit-content; padding:0 9px; border-radius:999px; font-size:11.5px; font-weight:650; line-height:1.8; }
+  .prio-pill.high { color:#fff; background:var(--danger); }
+  .prio-pill.low { color:var(--muted); background:var(--surface-2); border:1px solid var(--line); }
+  .seg { display:flex; gap:2px; padding:3px; background:var(--surface-2); border:1px solid var(--line); border-radius:11px; }
+  .seg label { flex:1; margin:0; }
+  .seg input { position:absolute; opacity:0; width:1px; height:1px; }
+  .seg span { display:block; text-align:center; padding:6px 8px; border-radius:8px; font-size:13px; font-weight:550; color:var(--muted); cursor:pointer; }
+  .seg input:checked + span { background:var(--surface); color:var(--fg); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .seg input[value=high]:checked + span { background:var(--danger); color:#fff; }
+  .seg input:focus-visible + span { outline:2px solid var(--accent); outline-offset:1px; }
+
+  /* "Up next" and "Use soon" in the side window */
+  .agenda { display:flex; flex-direction:column; gap:2px; }
+  .ag-day { margin:8px 0 3px; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .ag-day:first-child { margin-top:0; }
+  .ag-day.today { color:var(--accent); }
+  .ag-item { display:grid; grid-template-columns:auto 1fr; align-items:baseline; gap:2px 8px; width:100%; min-height:0; padding:6px 8px 6px 10px;
+             text-align:left; font-weight:500; font-size:13px; border:0; border-radius:8px; position:relative;
+             background:color-mix(in srgb, var(--ev, var(--muted)) 9%, transparent); }
+  .ag-item::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:3px; border-radius:3px; background:var(--ev, var(--muted)); }
+  .ag-item:hover { background:color-mix(in srgb, var(--ev, var(--muted)) 18%, transparent); border:0; }
+  .ag-item + .ag-item { margin-top:3px; }
+  .ag-time { font-size:11.5px; font-weight:650; color:color-mix(in srgb, var(--ev, var(--muted)) 70%, var(--fg)); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ag-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ag-empty { color:var(--muted); font-size:13px; }
+  .ag-item.expired { --ev:var(--danger); } .ag-item.soon { --ev:var(--warn); }
+  .side-head { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px; }
+  .side-head h2 { margin:0; }
+  button.linkish { min-height:0; padding:0; border:0; background:none; color:var(--accent); font-size:12.5px; font-weight:600; }
+  button.linkish:hover { text-decoration:underline; border:0; }
+
+  /* ===== form controls ===== */
+  label { display:block; font-size:12px; font-weight:550; color:var(--muted); margin:10px 0 4px; }
+  input, textarea, select {
+    width:100%; padding:8px 10px; font:inherit; color:var(--fg); min-height:36px;
+    background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius-sm);
+    transition:border-color .12s, box-shadow .12s;
+  }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  textarea { resize:vertical; min-height:64px; }
+  .pw { position:relative; display:block; }
+  .pw > input { padding-right:46px; }
+  .pw > button.eye { position:absolute; right:3px; top:50%; transform:translateY(-50%); width:36px; height:36px; min-height:0; padding:0;
+                     display:grid; place-items:center; border-color:transparent; background:transparent; color:var(--muted); }
+  .pw > button.eye:hover { color:var(--fg); background:var(--surface-2); border-color:transparent; }
+  .pw > button.eye svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .pw > button.eye .off, .pw > button.eye[aria-pressed="true"] .on { display:none; }
+  .pw > button.eye[aria-pressed="true"] .off { display:block; }
+  input[type=color] { width:44px; height:34px; padding:3px; cursor:pointer; }
+  input[type=checkbox] { width:16px; height:16px; min-height:0; margin:0 8px 0 0; accent-color:var(--accent); }
+  input[type=range] { padding:0; min-height:0; accent-color:var(--accent); border:0; box-shadow:none; }
+  .check { display:flex; align-items:center; font-size:13.5px; font-weight:400; color:var(--fg); margin:12px 0 0; }
+  button, a.btn {
+    padding:7px 12px; font:inherit; font-weight:550; cursor:pointer; color:var(--fg); text-decoration:none; display:inline-flex;
+    align-items:center; justify-content:center; gap:6px; min-height:34px;
+    background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius-sm);
+    transition:background .12s, border-color .12s, filter .12s;
+  }
+  button:hover, a.btn:hover { border-color:var(--accent); }
+  button:focus-visible, a.btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button.primary, a.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:650; }
+  button.primary:hover, a.btn.primary:hover { filter:brightness(.94); }
+  button.danger:hover { border-color:var(--danger); color:var(--danger); }
+  button:disabled { opacity:.55; cursor:default; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  .row.grow > button { flex:1; }
+  .tabs { display:flex; gap:2px; margin:14px 0 6px; padding:3px; background:var(--surface-2); border:1px solid var(--line); border-radius:11px; }
+  .tabs button { flex:1; border:0; background:transparent; color:var(--muted); min-height:30px; }
+  .tabs button[aria-selected=true] { background:var(--surface); color:var(--fg); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .src { display:flex; align-items:center; gap:8px; margin:6px 0; }
+  .src input[type=color] { width:28px; height:28px; padding:1px; flex:none; min-height:0; }
+  .src span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .src button { padding:2px 8px; min-height:26px; font-size:12px; }
+  .err { color:var(--danger); font-size:12px; margin:-2px 0 6px 36px; overflow-wrap:anywhere; }
+  .msg { color:var(--danger); font-size:12.5px; margin-top:8px; min-height:1em; }
+  .msg.ok { color:var(--ok); }
+  .tagchip {
+    display:inline-block; margin-left:6px; padding:0 7px; font-size:10.5px; font-weight:600; line-height:1.6; border-radius:999px;
+    background:color-mix(in srgb, currentColor 12%, transparent); border:1px solid color-mix(in srgb, currentColor 22%, transparent);
+    white-space:nowrap; vertical-align:1px;
+  }
+  .tagchip.solo { margin-left:0; color:var(--fg); }
+  .rep { margin-right:4px; opacity:.6; font-weight:700; }
+  .member { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .member:last-child { border-bottom:0; }
+  .member span { flex:1; font-weight:550; }
+  .member button { padding:2px 10px; min-height:28px; font-size:12.5px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+
+  /* ===== pop-ups ===== */
+  dialog {
+    width:min(460px, calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; overflow-x:hidden;
+    padding:22px; color:var(--fg); background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-lg);
+  }
+  dialog[open] { animation:pop .16s ease-out; }
+  @keyframes pop { from { opacity:0; transform:translateY(6px) scale(.985); } }
+  @media (prefers-reduced-motion: reduce) { dialog[open] { animation:none; } }
+  dialog::backdrop { background:rgba(15,10,5,.38); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+  input[type=file], input[type=range] { min-width:0; max-width:100%; }
+  .dlg-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .dlg-head h3 { margin:2px 0 0; font-size:18px; font-weight:700; letter-spacing:-.01em; overflow-wrap:anywhere; }
+  .dlg-head button { width:32px; height:32px; min-height:0; padding:0; font-size:20px; line-height:1; flex:none; border-color:transparent; border-radius:50%; color:var(--muted); }
+  .dlg-head button:hover { background:var(--surface-2); color:var(--fg); border-color:transparent; }
+  #evdBody > *, #fdetBody > * { margin-top:8px; }
+  #evdBody .desc, #fdetBody .desc { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bgprev { height:84px; border-radius:10px; border:1px solid var(--line); background-size:cover; background-position:center; margin-top:8px; }
+  hr { border:0; border-top:1px solid var(--line); margin:18px 0 4px; }
+  #settingsMenuDialog { width:min(340px, calc(100vw - 32px)); }
+  .big-actions { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
+  .big-actions button { padding:12px 14px; justify-content:flex-start; text-align:left; font-weight:550; }
+  .big-actions button small { display:block; font-weight:400; color:var(--muted); font-size:12px; }
+  .big-actions button > span { display:block; }
+  button.danger-solid { background:var(--danger); border-color:var(--danger); color:#fff; font-weight:650; }
+  button.danger-solid:hover { filter:brightness(.92); border-color:var(--danger); }
+  #confirmDialog { width:min(400px, calc(100vw - 32px)); }
+  #confirmText { margin-top:8px; font-size:14px; }
+  #alarmDialog, #foodDetail { width:min(440px, calc(100vw - 32px)); }
+
+  /* ===== Customize ===== */
+  .custlink { display:flex; flex-direction:column; align-items:flex-start; gap:3px; width:100%; margin-top:14px; padding:12px 14px; text-align:left;
+              background:var(--accent-soft); border-color:color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .custlink span { font-weight:400; font-size:12.5px; color:var(--muted); }
+  .crow { display:grid; grid-template-columns:9.5em auto minmax(0, 1fr) auto; align-items:center; gap:8px; margin-top:10px; }
+  .crow > label { margin:0; }
+  .crow input[type=file] { font-size:12.5px; padding:5px 6px; min-height:0; }
+  .crow #appName { grid-column:2 / 4; }
+  .crow > button { min-height:32px; padding:4px 10px; }
+  .iconprev img { width:32px; height:32px; border-radius:8px; display:block; object-fit:cover; }
+  .bgthumb { width:44px; height:28px; border-radius:6px; border:1px solid var(--line); background:var(--surface-2) center/cover; }
+  #notifyDialog { width:min(460px, calc(100vw - 32px)); }
+  #lookDialog { width:min(1180px, calc(100vw - 24px)); max-height:calc(100vh - 24px); }
+  .cs { display:grid; grid-template-columns:minmax(300px, 420px) 1fr; gap:22px; align-items:start; margin-top:14px; }
+  .cs-sec { background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; margin:0 0 12px; }
+  .cs-sec > h4 { margin:2px 0 8px; font-size:15px; }
+  .setups { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+  .setup { display:flex; flex-direction:column; align-items:flex-start; gap:4px; text-align:left; padding:8px 10px; font-weight:500; background:var(--surface); }
+  .setup .sw { display:flex; gap:3px; } .setup .sw i { width:18px; height:18px; border-radius:5px; box-shadow:0 0 0 1px #8885; }
+  .setup b { font-size:13.5px; } .setup small { color:var(--muted); font-size:12px; line-height:1.3; }
+  .cgroup { margin:12px 0 2px; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .cgroup:first-child { margin-top:0; }
+  .cgroup.flash { animation:flash 1.2s; } @keyframes flash { 0%, 40% { color:var(--accent); } }
+  .cs-row { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:13.5px; }
+  .cs-row > span:first-child { flex:1; }
+  .cs-row input[type=range] { width:42%; }
+  .cs-row em { font-style:normal; font-size:11.5px; padding:1px 7px; border-radius:999px; white-space:nowrap; }
+  .cs-row em.ok { color:var(--muted); } .cs-row em.bad { background:#e5a00022; color:#c98a00; font-weight:600; }
+  .cs-row button { min-height:28px; padding:2px 9px; }
+  .cs-preview { position:sticky; top:0; }
+  .pv { border-radius:var(--radius); overflow:hidden; padding:12px; display:flex; flex-direction:column; gap:10px; border:1px solid var(--line);
+        background-color:var(--bg); background-image:linear-gradient(color-mix(in srgb, var(--bg) calc(var(--dim) * 100%), transparent), color-mix(in srgb, var(--bg) calc(var(--dim) * 100%), transparent)), var(--bg-image);
+        background-size:cover; background-position:center; }
+  .pv [data-g] { cursor:pointer; }
+  .pv [data-g]:hover { outline:2px dashed var(--accent); outline-offset:2px; }
+  .pv-top { display:flex; align-items:center; gap:10px; padding:8px 10px; }
+  .pv-name { font-size:16px; }
+  .pv-search { flex:1; max-width:none; margin-left:auto; padding:7px 10px; gap:8px; }
+  .pv-page { padding:2px 4px; }
+  .pv-panel { display:flex; flex-direction:column; gap:8px; }
+  .pv-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .pv-row input { flex:1; min-width:120px; } .pv-row select { width:auto; }
+  .pv .pv-cal { background:var(--calacc); border-color:var(--calacc); color:var(--calaccfg); font-weight:650; }
+  .pv .pv-food { background:var(--foodacc); border-color:var(--foodacc); color:var(--foodaccfg); font-weight:650; }
+  .pv .food-row { cursor:pointer; }
+  #bgedDialog { width:min(820px, 96vw); }
+  #bgedDialog .stage { position:relative; display:inline-block; max-width:100%; line-height:0; user-select:none; touch-action:none; margin:10px 0 0; }
+  #bgedDialog .stage img { max-width:100%; max-height:55vh; display:block; border-radius:8px; pointer-events:none; -webkit-user-drag:none; }
+  #bgedCrop { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px #0009; cursor:move; outline:1px solid #0008; }
+  #bgedCrop i { position:absolute; width:16px; height:16px; background:#fff; border:1px solid #000; border-radius:3px; }
+  #bgedCrop i[data-h=nw] { left:-8px; top:-8px; cursor:nwse-resize; } #bgedCrop i[data-h=ne] { right:-8px; top:-8px; cursor:nesw-resize; }
+  #bgedCrop i[data-h=sw] { left:-8px; bottom:-8px; cursor:nesw-resize; } #bgedCrop i[data-h=se] { right:-8px; bottom:-8px; cursor:nwse-resize; }
+  @media (pointer:coarse) { #bgedCrop i { width:28px; height:28px; border-radius:50%; } #bgedCrop i[data-h=nw] { left:-14px; top:-14px; }
+    #bgedCrop i[data-h=ne] { right:-14px; top:-14px; } #bgedCrop i[data-h=sw] { left:-14px; bottom:-14px; } #bgedCrop i[data-h=se] { right:-14px; bottom:-14px; }
+    #bgedDialog .stage { margin:16px 14px 0; } }
+  .logo img { width:100%; height:100%; border-radius:inherit; object-fit:cover; display:block; }
+  .logo.has-img { background:none; box-shadow:none; }
+  @media (max-width:900px) { .cs { grid-template-columns:1fr; } .cs-preview { position:static; order:-1; } }
+  @media (max-width:520px) { .crow { grid-template-columns:1fr auto; } .crow > label { grid-column:1 / -1; } .crow #appName { grid-column:1; }
+    .crow input[type=file] { grid-column:1; } .iconprev, .bgthumb { display:none; } }
+
+  /* ===== Food ===== */
+  .food-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:4px; }
+  .food-sum { display:flex; gap:8px; flex-wrap:wrap; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 11px 3px 9px; border-radius:999px; font-size:12.5px; font-weight:600;
+          background:var(--surface-2); border:1px solid var(--line); white-space:nowrap; }
+  .pill::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--muted); }
+  .pill.expired::before { background:var(--danger); }
+  .pill.soon::before { background:var(--warn); }
+  .pill.fresh::before { background:var(--ok); }
+  .pill.used, .pill.tossed { color:var(--muted); }
+  .food-tabs { display:flex; gap:2px; padding:3px; background:var(--surface-2); border:1px solid var(--line); border-radius:11px; }
+  .food-tabs button { border:0; background:transparent; color:var(--muted); min-height:28px; padding:4px 12px; }
+  .food-tabs button[aria-selected=true] { background:var(--surface); color:var(--fg); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .food-group h3 { margin:18px 0 8px; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+  /* food cards: picture, name, type · place · date, and the days left large on the right */
+  .food-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:10px; }
+  .food-row { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:4px 12px; width:100%; text-align:left;
+              padding:12px 14px 14px; border:1px solid var(--line); border-radius:14px; background:var(--surface); font-weight:400;
+              position:relative; overflow:hidden; transition:transform .1s, box-shadow .12s, border-color .12s; --st:var(--muted); }
+  .food-row:hover { border-color:var(--line-strong); box-shadow:var(--shadow); transform:translateY(-1px); }
+  .food-row.fresh { --st:var(--ok); } .food-row.soon { --st:var(--warn); } .food-row.expired { --st:var(--danger); }
+  .food-row.expired { background:color-mix(in srgb, var(--danger) 5%, var(--surface)); border-color:color-mix(in srgb, var(--danger) 25%, var(--line)); }
+  .food-row.soon { border-color:color-mix(in srgb, var(--warn) 30%, var(--line)); }
+  .food-row.used, .food-row.tossed { opacity:.7; }
+  .f-ico { width:44px; height:44px; display:grid; place-items:center; font-size:24px; line-height:1; border-radius:12px;
+           background:color-mix(in srgb, var(--st) 12%, var(--surface-2)); }
+  .f-main { min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .food-row .top { display:flex; align-items:center; gap:6px; min-width:0; }
+  .food-row .nm { font-weight:650; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .food-row .sub { font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .f-left { display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; color:var(--st); text-align:right; }
+  .f-left b { font-size:22px; font-weight:750; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  .f-left small { font-size:11px; font-weight:600; color:var(--muted); white-space:nowrap; }
+  .food-row.used .f-left b, .food-row.tossed .f-left b { font-size:14px; }
+  .chip { padding:0 8px; border-radius:999px; font-size:11px; line-height:1.8; color:var(--muted); background:var(--surface-2); border:1px solid var(--line); white-space:nowrap; }
+  .food-row .bar { position:absolute; left:0; right:0; bottom:0; height:4px; margin:0; border-radius:0; }
+  .bar { display:block; height:4px; margin-top:9px; border-radius:3px; overflow:hidden; background:color-mix(in srgb, var(--fg) 8%, transparent); }
+  .bar > i { display:block; height:100%; border-radius:0 3px 3px 0; background:var(--ok); }
+  .food-row.soon .bar > i, .bar.soon > i { background:var(--warn); }
+  .food-row.expired .bar > i, .bar.expired > i { background:var(--danger); }
+  .alarm-item { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid var(--line); }
+  .alarm-item:last-child { border-bottom:0; }
+  .tabcount { margin-left:6px; padding:0 6px; border-radius:999px; font-size:11px; font-weight:700; line-height:17px;
+              background:var(--accent); color:var(--accent-fg); }
+  code { font:12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--surface-2); padding:1px 5px; border-radius:5px; }
+  label.inline { display:inline; margin:0 6px 0 0; }
+
+  /* shopping list */
+  .shop-add { display:flex; gap:8px; margin-top:12px; }
+  .shop-add #shopName { flex:2; } .shop-add #shopNote { flex:1; } .shop-add button { flex:none; }
+  .shop-hint { margin-top:6px; }
+  .shop-row { display:flex; align-items:center; gap:4px; border-bottom:1px solid var(--line); }
+  .shop-row:last-child { border-bottom:0; }
+  .shop-tick { flex:1; display:flex; align-items:center; gap:12px; justify-content:flex-start; text-align:left; border:0; background:transparent;
+               padding:10px 4px; min-height:44px; font-weight:500; border-radius:8px; }
+  .shop-tick:hover { background:var(--surface-2); }
+  .shop-tick::before { content:""; width:20px; height:20px; flex:none; border-radius:6px; border:2px solid var(--line-strong); background:var(--surface); }
+  .shop-row.done .shop-tick::before { border-color:var(--accent);
+    background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/14px no-repeat; }
+  .shop-row.done .shop-name { text-decoration:line-through; color:var(--muted); }
+  .shop-note { color:var(--muted); font-size:12.5px; }
+  .shop-x { border-color:transparent; background:transparent; color:var(--muted); width:36px; padding:0; font-size:18px; }
+  .shop-x:hover { color:var(--danger); border-color:transparent; }
+  .group-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:18px 0 4px; }
+  .group-head h3 { margin:0; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+  .group-head button { min-height:28px; padding:2px 10px; font-size:12.5px; }
+
+  /* waste statistics */
+  .stats-head { display:flex; align-items:center; justify-content:flex-end; gap:6px; margin-top:10px; }
+  .stats-head select { width:auto; }
+  .tiles { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; margin-top:12px; }
+  .tile { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--surface); }
+  .tile .k { font-size:12px; color:var(--muted); font-weight:550; }
+  .tile .v { font-size:26px; font-weight:700; letter-spacing:-.02em; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:12px; color:var(--muted); }
+  .stats-card { border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:12px; background:var(--surface); }
+  .stats-card h4 { margin:0 0 10px; font-size:14px; }
+  .legend { display:flex; gap:14px; font-size:12.5px; color:var(--muted); margin-bottom:8px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+  :root { --used:#2f6fd0; --tossed:#d9730d; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --used:#5b8fe6; } }
+  :root[data-theme="dark"] { --used:#5b8fe6; }
+  .chart { position:relative; }
+  .chart svg { display:block; width:100%; height:auto; overflow:visible; }
+  .chart .grid { stroke:var(--line); stroke-width:1; }
+  .chart text { fill:var(--muted); font-size:11px; font-family:var(--font); }
+  .chart .used { fill:var(--used); } .chart .tossed { fill:var(--tossed); }
+  .chart .hit { fill:transparent; cursor:default; }
+  .chart .hit:hover { fill:color-mix(in srgb, var(--fg) 6%, transparent); }
+  .tip { position:absolute; pointer-events:none; z-index:5; padding:7px 10px; border-radius:9px; font-size:12.5px; white-space:nowrap;
+         background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow-lg); transform:translate(-50%, calc(-100% - 8px)); }
+  .tip b { display:block; margin-bottom:2px; }
+  .hbar { display:grid; grid-template-columns:minmax(80px, 30%) 1fr auto; align-items:center; gap:10px; padding:5px 0; font-size:13px; }
+  .hbar .track { display:flex; gap:2px; height:10px; }
+  .hbar .track i { display:block; height:100%; border-radius:3px; min-width:3px; }
+  .hbar .n { color:var(--muted); font-variant-numeric:tabular-nums; font-size:12.5px; }
+  .hbar .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  details.table { margin-top:10px; font-size:12.5px; }
+  details.table summary { cursor:pointer; color:var(--muted); }
+  details.table table { border-collapse:collapse; margin-top:6px; width:100%; }
+  details.table td, details.table th { text-align:right; padding:3px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  details.table td:first-child, details.table th:first-child { text-align:left; }
+  .remind-item { padding:8px 0; border-bottom:1px solid var(--line); }
+  .remind-item:last-child { border-bottom:0; }
+  .remind-item b { display:block; overflow-wrap:anywhere; }
+  #scopeDialog, #remindDialog, #mealDialog { width:min(400px, calc(100vw - 32px)); }
+  #scopeText { margin-top:6px; }
+  #exportDownload { margin-top:2px; }
+
+  /* food expiry dates shown on the main calendar: dashed outline + "Expires:" so they never pass for events */
+  .fc .food-overlay { background:transparent !important; border-width:2px !important; border-style:dashed !important; }
+  .fc .food-overlay .fc-event-main { color:var(--fg) !important; }
+
+  /* ===== calendar (FullCalendar) ===== */
+  .fc {
+    --fc-border-color:var(--line); --fc-page-bg-color:transparent;
+    --fc-neutral-bg-color:var(--surface-2);
+    --fc-today-bg-color:color-mix(in srgb, var(--accent) 8%, transparent);
+    --fc-list-event-hover-bg-color:var(--accent-soft);
+    --fc-now-indicator-color:var(--accent);
+    --fc-button-bg-color:var(--surface); --fc-button-border-color:var(--line-strong); --fc-button-text-color:var(--fg);
+    --fc-button-hover-bg-color:var(--surface-2); --fc-button-hover-border-color:var(--line-strong);
+    --fc-button-active-bg-color:var(--accent-soft); --fc-button-active-border-color:var(--line-strong);
+  }
+  .fc a { color:inherit; text-decoration:none; }
+  .fc .fc-toolbar.fc-header-toolbar { margin-bottom:14px; gap:10px; flex-wrap:wrap; }
+  .fc .fc-toolbar-title { margin:0; font-size:1.2rem; font-weight:700; letter-spacing:-.01em; text-transform:none; color:var(--fg); }
+  .fc .fc-toolbar-chunk { display:flex; align-items:center; flex-wrap:nowrap; }
+  .fc .fc-button { font-size:13px; font-weight:550; padding:6px 11px; border-radius:var(--radius-sm); text-transform:none; box-shadow:none !important; }
+  .fc .fc-button-group > .fc-button { border-radius:0; }
+  .fc .fc-button-group > .fc-button:first-child { border-radius:var(--radius-sm) 0 0 var(--radius-sm); }
+  .fc .fc-button-group > .fc-button:last-child { border-radius:0 var(--radius-sm) var(--radius-sm) 0; }
+  .fc .fc-button-primary:not(:disabled).fc-button-active { color:var(--fg); font-weight:650; }
+  .fc .fc-button-primary:disabled { opacity:.5; }
+  .fc .fc-today-button { margin-left:8px !important; }
+  .fc .fc-col-header-cell-cushion { padding:8px 4px; font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .fc .fc-daygrid-day-number { font-size:12.5px; padding:6px 8px; color:var(--muted); }
+  .fc .fc-day-today .fc-daygrid-day-number { color:var(--accent-fg); background:var(--accent); border-radius:999px; min-width:24px; height:24px;
+                                              padding:0 7px; margin:4px; display:grid; place-items:center; font-weight:700; }
+  .fc .fc-scrollgrid { border-radius:12px; overflow:hidden; }
+  .fc .fc-event { cursor:pointer; }
+  .fc .fc-list { border-radius:12px; overflow:hidden; }
+  .fc .fc-list-day-cushion { background:var(--surface-2); }
+
+  /* events: a soft tint of their colour with a solid edge (reads well in light and dark) */
+  .fc .ev.fc-daygrid-block-event, .fc .ev.fc-timegrid-event {
+    background:color-mix(in srgb, var(--ev) 16%, var(--surface)) !important; border:0 !important;
+    border-left:3px solid var(--ev) !important; border-radius:6px; box-shadow:none;
+  }
+  .fc .ev.fc-daygrid-block-event:hover, .fc .ev.fc-timegrid-event:hover { background:color-mix(in srgb, var(--ev) 26%, var(--surface)) !important; }
+  .fc .ev .fc-event-main, .fc .ev .fc-event-main-frame { color:var(--fg) !important; }
+  .fc .ev .fc-event-time { font-weight:650; color:color-mix(in srgb, var(--ev) 70%, var(--fg)); }
+  .fc .fc-daygrid-dot-event .fc-event-title { font-weight:500; }
+
+  /* Long titles wrap inside their box instead of being cut off with "..." */
+  .fc .fc-event, .fc .fc-event-main, .fc .fc-event-main-frame,
+  .fc .fc-event-title, .fc .fc-event-title-container, .fc .fc-event-time { white-space:normal !important; }
+  .fc .fc-event-title { overflow:visible !important; text-overflow:clip !important; overflow-wrap:anywhere; }
+  .fc .fc-event-main-frame { flex-wrap:wrap; column-gap:4px; }
+  .fc .fc-daygrid-event { padding:2px 7px; margin:0 5px 3px; font-size:12.5px; line-height:1.35; }
+  .fc .fc-daygrid-event .fc-event-time { margin-right:2px; }
+  /* weekends a shade darker, like a paper planner */
+  .fc .fc-daygrid-day.fc-day-sat:not(.fc-day-today), .fc .fc-daygrid-day.fc-day-sun:not(.fc-day-today),
+  .fc .fc-timegrid-col.fc-day-sat:not(.fc-day-today), .fc .fc-timegrid-col.fc-day-sun:not(.fc-day-today) {
+    background:color-mix(in srgb, var(--fg) 2.5%, transparent); }
+  .fc .fc-day-other .fc-daygrid-day-top { opacity:.55; }
+  .fc .fc-timegrid-slot-label-cushion { font-size:11.5px; color:var(--muted); }
+  .fc .fc-timegrid-slot-minor { border-top-style:none; }
+  /* List view: quiet day headers, today's in the accent colour, tags tinted with their event's colour */
+  .fc .fc-list-day-cushion { padding:7px 14px; font-size:12px; font-weight:650; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .fc .fc-list-day-cushion a { color:inherit; }
+  .fc .fc-list-day.fc-day-today .fc-list-day-cushion { color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+  .fc .fc-list-event td { padding:10px 14px; }
+  .fc .fc-list-event-time { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .fc .fc-list-event-dot { border-width:5px; }
+  .fc .tagchip { color:color-mix(in srgb, var(--ev, var(--muted)) 75%, var(--fg)); background:color-mix(in srgb, var(--ev, var(--muted)) 15%, transparent);
+                 border-color:transparent; }
+  .fc .fc-daygrid-day-frame { min-height:5.75em; }
+  /* In the hourly grid a box's height is its duration, so keep text inside it (click for the full details) */
+  .fc .fc-timegrid-event .fc-event-main { overflow:hidden; padding:2px 4px; }
+  .fc .fc-timegrid-event .fc-event-title { overflow:hidden !important; }
+
+  /* ===== select several events ===== */
+  .sel-bar { position:fixed; left:50%; bottom:max(16px, env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:45;
+             display:flex; align-items:center; gap:8px; padding:8px 8px 8px 16px; max-width:calc(100vw - 24px);
+             background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow-lg);
+             animation:rise .18s ease-out; }
+  @keyframes rise { from { opacity:0; transform:translate(-50%, 10px); } }
+  .sel-count { font-weight:650; white-space:nowrap; margin-right:6px; min-width:7.5em; }
+  .sel-count.hint { font-weight:400; color:var(--muted); }
+  .sel-bar .sep { width:1px; align-self:stretch; background:var(--line); margin:2px 2px; }
+  .sel-actions { display:contents; }
+  html[data-selecting] body, html[data-food-selecting] body { padding-bottom:96px; }
+  .sel-toggle[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  .food-tools { display:flex; align-items:center; gap:8px; }
+  /* food rows get a checkbox while selecting */
+  html[data-food-selecting] .food-row { position:relative; }
+  html[data-food-selecting] .food-row::before { content:""; position:absolute; left:26px; top:50%; transform:translateY(-50%); z-index:1;
+    width:20px; height:20px; border-radius:6px; border:2px solid var(--line-strong); background:var(--surface); }
+  .food-row.is-selected { box-shadow:0 0 0 2px var(--accent); }
+  html[data-food-selecting] .food-row.is-selected::before { border-color:var(--accent);
+    background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/14px no-repeat; }
+  html[data-selecting] .fc .fc-event:not(.selectable) { opacity:.35; cursor:not-allowed; }
+  html[data-selecting] .fc .fc-list-event:not(.selectable) { opacity:.45; cursor:not-allowed; }
+  html[data-selecting] .fc .selectable { cursor:pointer; }
+  html[data-selecting] .fc .fc-daygrid-day { cursor:default; }
+  .fc .fc-event.is-selected { outline:2px solid var(--accent); outline-offset:1px; }
+  .fc .fc-daygrid-event.is-selected::after, .fc .fc-timegrid-event.is-selected::after {
+    content:""; position:absolute; top:-6px; right:-6px; width:16px; height:16px; border-radius:50%; z-index:3;
+    background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/11px no-repeat;
+    box-shadow:0 0 0 2px var(--surface); }
+  .fc .fc-list-event.is-selected { outline:none; }
+  .fc .fc-list-event.is-selected td { background:var(--accent-soft) !important; }
+  .fc .fc-list-event.is-selected .fc-list-event-title::before { content:"\2713  "; color:var(--accent); font-weight:700; }
+  .fc .fc-selectMode-button.fc-button-active { background:var(--accent) !important; border-color:var(--accent) !important; color:var(--accent-fg) !important; }
+  .toast { position:fixed; left:50%; bottom:max(20px, env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:70;
+           display:flex; align-items:center; gap:14px; padding:10px 12px 10px 16px; border-radius:12px; background:var(--fg); color:var(--bg);
+           font-weight:550; box-shadow:var(--shadow-lg); animation:rise .18s ease-out; max-width:calc(100vw - 32px); }
+  .toast button { min-height:30px; padding:4px 12px; background:transparent; color:inherit; border-color:color-mix(in srgb, var(--bg) 40%, transparent); }
+  .toast button:hover { border-color:var(--bg); }
+  @media (prefers-reduced-motion: reduce) { .sel-bar, .toast { animation:none; } }
+
+  /* ===== phones & small windows ===== */
+  @media (max-width:800px) {
+    body { padding:10px; gap:10px; }
+    #topbar { flex-wrap:wrap; top:6px; gap:8px; }
+    .modes { margin-left:auto; }
+    .search { order:3; flex-basis:100%; max-width:none; margin-left:0; }
+    .panel { padding:12px; }
+    /* the side window slides in over the page instead of pushing the calendar below it */
+    #side, #side.collapsed { display:flex; position:fixed; top:0; bottom:0; left:0; width:min(300px, 86vw); z-index:60; overflow:auto;
+            padding:14px; background:var(--bg); box-shadow:var(--shadow-lg); transition:transform .2s ease; transform:none; }
+    #side.collapsed { transform:translateX(-105%); box-shadow:none; visibility:hidden; transition:transform .2s ease, visibility 0s .2s; }
+    #sideScrim { display:block; position:fixed; inset:0; z-index:55; background:rgba(15,10,5,.35); }
+    #side.collapsed + #sideScrim { display:none; }
+    .fc .fc-toolbar.fc-header-toolbar { display:grid; grid-template-columns:auto 1fr; }
+    .fc .fc-toolbar-chunk:nth-child(2) { grid-column:1 / -1; grid-row:1; }
+    .fc .fc-toolbar-chunk:nth-child(3) { justify-self:end; }
+    .fc .fc-toolbar-title { font-size:1.1rem; }
+    .fc .fc-button { padding:6px 8px; font-size:12.5px; }
+    .fc .fc-today-button { margin-left:6px !important; }
+    /* rows: "2 selected ... Done" / Select all · Clear / the actions, nearest the thumb */
+    .sel-bar { left:10px; right:10px; transform:none; display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px; animation:none; }
+    .sel-count { grid-column:1; grid-row:1; margin:0 0 0 4px; align-self:center; }
+    .sel-done { grid-column:2; grid-row:1; justify-self:end; min-width:96px; }
+    .sel-all { grid-column:1; grid-row:2; }
+    .sel-clear { grid-column:2; grid-row:2; }
+    .sel-actions { display:flex; gap:8px; grid-column:1 / -1; grid-row:3; }
+    .sel-actions > button:not([hidden]) { flex:1; }
+    .sel-bar .sep { display:none; }
+    html[data-selecting] body, html[data-food-selecting] body { padding-bottom:230px; }
+    .sel-actions { flex-wrap:wrap; }
+    .sel-actions > button:not([hidden]) { flex:1 1 30%; }
+    .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .food-tools { width:100%; flex-wrap:wrap; justify-content:flex-end; }
+    .food-tabs { order:-1; width:100%; }       /* the four views across the full width, Select under them */
+    .food-tabs button { flex:1; padding:4px 4px; }
+    .shop-add { flex-wrap:wrap; }
+    .shop-add #shopName { flex:1 1 100%; }
+  }
+  @media (max-width:520px) {
+    /* title, then arrows + Today, then Select + views on their own row so nothing is cut off */
+    .fc .fc-toolbar.fc-header-toolbar { grid-template-columns:1fr; }
+    .fc .fc-toolbar-chunk:nth-child(3) { justify-self:stretch; justify-content:space-between; }
+  }
+  @media (max-width:480px) {
+    #appTitle { display:none; }          /* the logo is enough; leaves room for the Calendar | Food switch */
+    .modes button { padding:5px 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #side, #side.collapsed { transition:none; } }
+</style>
+</head>
+<body>
+<header id="topbar" class="panel">
+  <button id="toggleSide" class="icon" aria-expanded="true" aria-controls="side" title="Show / hide the side window" aria-label="Show / hide the side window"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  <div class="brand">
+    <span class="logo" aria-hidden="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8.5 18c0-3.2 2.4-5.2 6.5-5.2 0 3.2-2.4 5.2-6.5 5.2zM8.5 18l3-2.6"/></svg></span>
+    <h1 id="appTitle">Datekeeper</h1>
+  </div>
+  <div class="modes" role="tablist" aria-label="Calendar or Food">
+    <button id="modeCal" type="button" role="tab" aria-selected="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg><span>Calendar</span></button>
+    <button id="modeFood" type="button" role="tab" aria-selected="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5c-2.2-2-6.5-1.4-6.5 3.2 0 4.2 3.1 9.3 6.5 9.3s6.5-5.1 6.5-9.3c0-4.6-4.3-5.2-6.5-3.2z"/><path d="M12 7.5c0-2.2 1.2-3.6 3.2-4.5"/></svg><span>Food</span><span class="badge" id="foodBadge" hidden>0</span></button>
+  </div>
+  <div class="search" role="search">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <select id="searchBy" aria-label="Search by">
+      <option value="keyword">Keywords</option>
+      <option value="tag">Tag</option>
+    </select>
+    <input id="searchInput" type="search" placeholder="Search events..." autocomplete="off" aria-label="Search">
+    <div id="searchResults" class="results" hidden></div>
+  </div>
+</header>
+
+<div class="layout">
+  <aside id="side">
+    <section class="panel">
+      <label for="account" style="margin-top:0">Account</label>
+      <select id="account"><option value="">Everyone</option></select>
+      <div class="cal-only">
+        <label for="filterType">Filter</label>
+        <select id="filterType"><option value="">Everything</option></select>
+        <div id="filterSubRow" hidden>
+          <label for="filterSub" id="filterSubLabel">Source</label>
+          <select id="filterSub"></select>
+        </div>
+      </div>
+      <div class="food-only">
+        <label for="foodType">Type</label>
+        <select id="foodType"><option value="">All types</option></select>
+        <label for="foodWhere">Where</label>
+        <select id="foodWhere">
+          <option value="">Anywhere</option><option>Fridge</option><option>Freezer</option><option>Pantry</option>
+        </select>
+        <label for="foodStatus">Status</label>
+        <select id="foodStatus">
+          <option value="active">Active</option><option value="expired">Expired</option><option value="soon">Use soon</option>
+          <option value="fresh">Fresh</option><option value="used">Used up</option><option value="tossed">Tossed</option>
+          <option value="all">Everything</option>
+        </select>
+      </div>
+      <div class="stack">
+        <button id="openAdd" class="primary"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add new</span></button>
+        <a class="btn food-only" href="/scan" title="Scan barcodes, dates and food with your phone camera"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 8v8M11 8v8M14 8v8M17 8v8"/></svg><span>Scan with phone</span></a>
+        <button id="openSettingsMenu" aria-haspopup="dialog"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
+      </div>
+    </section>
+
+    <section class="panel cal-only" aria-labelledby="agendaHead">
+      <h2 id="agendaHead">Up next</h2>
+      <div id="agenda" class="agenda"></div>
+    </section>
+
+    <section class="panel cal-only" id="useSoonPanel" aria-labelledby="useSoonHead" hidden>
+      <div class="side-head"><h2 id="useSoonHead">Use soon</h2><button type="button" id="useSoonOpen" class="linkish">Open Food</button></div>
+      <div id="useSoon" class="agenda"></div>
+    </section>
+
+    <section class="panel cal-only">
+      <h2>Calendars</h2>
+      <div id="sources"></div>
+      <div class="muted" id="noSources">None yet. Use <b>Add new</b> &rarr; <b>Feed URL</b> to connect Google Calendar or Canvas.</div>
+      <div class="row"><button id="sync"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 13a8 8 0 0 0 14.5 4.5L20 16M4 3v5h5M20 21v-5h-5"/></svg><span>Sync now</span></button></div>
+    </section>
+  </aside>
+  <div id="sideScrim" aria-hidden="true"></div>
+
+  <main class="panel cal-only"><div id="cal"></div></main>
+  <div id="selBar" class="sel-bar cal-only" role="toolbar" aria-label="Selected events" hidden>
+    <span id="selCount" class="sel-count" aria-live="polite"></span>
+    <button type="button" id="selAll" class="sel-all" title="Select every event you added that is shown right now">Select all</button>
+    <button type="button" id="selClear" class="sel-clear">Clear</button>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="sel-actions"><button type="button" id="selDelete" class="danger-solid" disabled>Delete</button></span>
+    <button type="button" id="selDone" class="sel-done">Done</button>
+  </div>
+  <div id="foodSelBar" class="sel-bar food-only" role="toolbar" aria-label="Selected food" hidden>
+    <span id="foodSelCount" class="sel-count" aria-live="polite"></span>
+    <button type="button" id="foodSelAll" class="sel-all" title="Select every item in the list below">Select all</button>
+    <button type="button" id="foodSelClear" class="sel-clear">Clear</button>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="sel-actions">
+      <button type="button" id="foodSelUsed" class="primary">Used up</button>
+      <button type="button" id="foodSelTossed">Tossed</button>
+      <button type="button" id="foodSelRestore" hidden>Restore</button>
+      <button type="button" id="foodSelShop" title="Put the selected food on the shopping list">Add to list</button>
+      <button type="button" id="foodSelMeal" title="Plan a meal on the calendar that uses the selected food">Plan meal</button>
+      <button type="button" id="foodSelDelete" class="danger-solid">Delete</button>
+    </span>
+    <button type="button" id="foodSelDone" class="sel-done">Done</button>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button type="button" id="toastAction" hidden></button><button type="button" id="toastAction2" hidden></button></div>
+
+  <main class="panel food-only" id="foodPane">
+    <div class="food-head">
+      <div class="food-sum" id="foodSummary"></div>
+      <div class="food-tools">
+        <button type="button" id="foodSelBtn" class="sel-toggle" aria-pressed="false" title="Select several items to mark or delete them at once">Select</button>
+        <div class="food-tabs" role="tablist" aria-label="Food view">
+          <button type="button" id="fvList" role="tab" aria-selected="true">List</button>
+          <button type="button" id="fvCal" role="tab" aria-selected="false">Calendar</button>
+          <button type="button" id="fvShop" role="tab" aria-selected="false">Shopping<span class="tabcount" id="shopCount" hidden></span></button>
+          <button type="button" id="fvStats" role="tab" aria-selected="false">Stats</button>
+        </div>
+      </div>
+    </div>
+    <div id="foodList"></div>
+    <div id="foodCalWrap" hidden><div id="foodCal"></div></div>
+    <div id="foodShopWrap" hidden>
+      <form id="shopForm" class="shop-add" autocomplete="off">
+        <input id="shopName" maxlength="120" list="foodNames" placeholder="Add to the list, e.g. Milk" aria-label="Item to buy" required>
+        <input id="shopNote" maxlength="200" placeholder="Note (optional)" aria-label="Note, e.g. how much">
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="muted shop-hint">Adding food (here or on the scan page) ticks it off the list.</div>
+      <div id="shopList"></div>
+    </div>
+    <div id="foodStatsWrap" hidden>
+      <div class="stats-head">
+        <label for="statsMonths" class="inline">Show the last</label>
+        <select id="statsMonths"><option value="3">3 months</option><option value="6" selected>6 months</option><option value="12">12 months</option></select>
+      </div>
+      <div id="statsBody"></div>
+    </div>
+  </main>
+</div>
+
+<!-- ===== Event details (pop-up) ===== -->
+<dialog id="eventDialog">
+  <div class="dlg-head">
+    <h3 id="evdTitle"></h3>
+    <button type="button" id="closeEvd" aria-label="Close">&times;</button>
+  </div>
+  <div id="evdBody"></div>
+  <div class="row" id="evdActions"></div>
+</dialog>
+
+<!-- ===== Add new (pop-up) ===== -->
+<dialog id="addDialog">
+  <div class="dlg-head">
+    <h3 id="addHeading">Add new</h3>
+    <button type="button" id="closeAdd" aria-label="Close">&times;</button>
+  </div>
+  <div class="tabs" role="tablist" id="addTabs">
+    <button id="tabEvent" type="button" role="tab" aria-selected="true">Event</button>
+    <button id="tabFeed" type="button" role="tab" aria-selected="false">Feed URL</button>
+  </div>
+
+  <form id="evForm">
+    <label for="evTitle">Title</label>
+    <input id="evTitle" required maxlength="200" placeholder="e.g. Dentist">
+    <label for="evDesc">Details</label>
+    <textarea id="evDesc" maxlength="2000" placeholder="Optional"></textarea>
+    <label id="evPriorityLabel">Priority</label>
+    <div class="seg" role="radiogroup" aria-labelledby="evPriorityLabel">
+      <label title="A chore that comes round anyway: shown quieter, and last on the home dashboard"><input type="radio" name="evPriority" value="low"><span>Routine</span></label>
+      <label><input type="radio" name="evPriority" value="normal" checked><span>Normal</span></label>
+      <label title="Shown with a red mark, and first on the home dashboard"><input type="radio" name="evPriority" value="high"><span>Urgent</span></label>
+    </div>
+    <label for="evTag">Tag (optional)</label>
+    <input id="evTag" maxlength="40" list="tagList" placeholder="e.g. School, Groceries, Health" autocomplete="off">
+    <label for="evMember">For</label>
+    <select id="evMember"><option value="">Everyone</option></select>
+    <label class="check"><input type="checkbox" id="evAllDay"> All day</label>
+    <label for="evStart">Starts</label>
+    <input id="evStart" type="datetime-local" required>
+    <div id="evEndRow">
+      <label for="evEnd">Ends (optional)</label>
+      <input id="evEnd" type="datetime-local">
+    </div>
+    <div class="two">
+      <div>
+        <label for="evRepeat">Repeats</label>
+        <select id="evRepeat">
+          <option value="">Doesn't repeat</option><option value="daily">Every day</option><option value="weekly">Every week</option>
+          <option value="monthly">Every month</option><option value="yearly">Every year</option>
+        </select>
+      </div>
+      <div id="evUntilRow" hidden><label for="evUntil">Until (optional)</label><input id="evUntil" type="date"></div>
+    </div>
+    <label for="evRemind">Reminder</label>
+    <select id="evRemind"></select>
+    <div class="row">
+      <button class="primary" id="evSubmit" type="submit">Add event</button>
+      <button type="button" id="evCancel">Cancel</button>
+    </div>
+    <div class="msg" id="evMsg"></div>
+  </form>
+
+  <form id="feedForm" hidden>
+    <label for="feedKind">Type</label>
+    <select id="feedKind">
+      <option value="ics">Feed link (Google, etc.)</option>
+      <option value="canvas">Canvas (access token)</option>
+    </select>
+    <label for="feedName">Name</label>
+    <input id="feedName" required placeholder="e.g. Canvas">
+    <label for="feedUrl" id="feedUrlLabel">iCal / .ics feed URL</label>
+    <input id="feedUrl" required placeholder="https://...">
+    <div id="tokenRow" hidden>
+      <label for="feedToken">Canvas access token</label>
+      <input id="feedToken" type="password" autocomplete="off">
+    </div>
+    <label for="feedTag">Tag (optional)</label>
+    <input id="feedTag" maxlength="40" list="tagList" placeholder="e.g. School" autocomplete="off">
+    <label for="feedMember">For</label>
+    <select id="feedMember"><option value="">Everyone</option></select>
+    <label for="feedColor">Color</label>
+    <input id="feedColor" type="color" value="#e88426">
+    <div class="row">
+      <button class="primary" type="submit">Add feed</button>
+      <button type="button" id="feedCancel">Cancel</button>
+    </div>
+    <div class="msg" id="feedMsg"></div>
+  </form>
+  <datalist id="tagList"></datalist>
+</dialog>
+
+<!-- ===== Customize ===== -->
+<dialog id="settings">
+  <div class="dlg-head">
+    <h3>Customize</h3>
+    <button type="button" id="closeSettingsX" aria-label="Close">&times;</button>
+  </div>
+  <button type="button" class="custlink" id="openLook"><b>Customize screen &rarr;</b>
+    <span>Colours for every box, ready-made setups, background fade, see-through panels and corner roundness, with a live preview. Saved in this browser.</span></button>
+  <p class="muted" style="margin:14px 0 0">Name, icon and background pictures are shared by all your devices.</p>
+  <div class="crow"><label for="appName">Name</label><input id="appName" maxlength="40" autocomplete="off"><button type="button" id="nameSave">Save</button></div>
+  <div class="crow"><label for="iconFile">Icon</label><span class="iconprev"><img id="iconPrev" alt=""></span>
+    <input type="file" id="iconFile" accept="image/*"><button type="button" id="iconReset" title="Back to the built-in icon" aria-label="Back to the built-in icon">&#8634;</button></div>
+  <div class="crow"><label for="bgDesktop">Computer background</label><span class="bgthumb" id="bgThumbDesktop"></span>
+    <input type="file" class="bgfile" id="bgDesktop" data-slot="desktop" accept="image/*"><button type="button" class="bgclear" data-slot="desktop" title="Remove" aria-label="Remove the computer background">&times;</button></div>
+  <div class="crow"><label for="bgPhone">Phone background</label><span class="bgthumb" id="bgThumbMobile"></span>
+    <input type="file" class="bgfile" id="bgPhone" data-slot="mobile" accept="image/*"><button type="button" class="bgclear" data-slot="mobile" title="Remove" aria-label="Remove the phone background">&times;</button></div>
+  <p class="muted" style="margin:6px 0 0;font-size:12.5px">A phone without its own background uses the computer one.</p>
+  <div class="msg" id="brandMsg"></div>
+  <div class="row" style="justify-content:flex-end"><button class="primary" id="closeSettings">Done</button></div>
+</dialog>
+
+<!-- ===== Notifications & reminders ===== -->
+<dialog id="notifyDialog">
+  <div class="dlg-head">
+    <h3>Notifications &amp; reminders</h3>
+    <button type="button" id="closeNotifyX" aria-label="Close">&times;</button>
+  </div>
+  <label>Notifications</label>
+  <div class="muted">Event reminders and the food alert pop up in this page. Allow notifications to also get them while the tab is in the background.</div>
+  <div class="row" style="margin-top:8px"><button type="button" id="alarmNotify">Allow browser notifications</button></div>
+
+  <hr>
+  <label>Food reminder</label>
+  <label class="check"><input type="checkbox" id="alarmOn"> Remind me each morning</label>
+  <div class="two">
+    <div><label for="alarmTime">Reminder time</label><input id="alarmTime" type="time"></div>
+    <div><label for="alarmPct">When this % of its time is left</label><input id="alarmPct" type="number" min="5" max="50" inputmode="numeric"></div>
+  </div>
+  <label class="check"><input type="checkbox" id="foodOverlay"> Show food expiry dates on the calendar</label>
+
+  <div class="msg" id="notifyMsg"></div>
+  <div class="row" style="justify-content:flex-end"><button class="primary" id="closeNotify">Done</button></div>
+</dialog>
+
+<!-- ===== Customize screen: colours and layout, with a live preview ===== -->
+<dialog id="lookDialog">
+  <div class="dlg-head">
+    <h3>Customize screen</h3>
+    <button type="button" id="lookX" aria-label="Close">&times;</button>
+  </div>
+  <p class="muted" style="margin:4px 0 0">Changes apply at once and are saved in this browser, so each device can look different. <b>Click any box in the preview</b> to jump to its colours. Each colour shows how readable it is on its box (aim for 4.5:1, or 3:1 for borders and marks).</p>
+  <div class="cs">
+    <div class="cs-controls">
+      <section class="cs-sec"><h4>Ready-made setups</h4>
+        <p class="muted" style="margin:0 0 8px">Every setup passes the readability check. Load one, then change anything you like.</p>
+        <div class="setups" id="lookSetups"></div></section>
+      <section class="cs-sec"><h4>Colours</h4><div id="lookColors"></div></section>
+      <section class="cs-sec"><h4>Layout</h4>
+        <div class="cs-row"><span>Fade the background picture</span><input type="range" id="lookDim" min="0" max="0.85" step="0.05" aria-label="Fade the background picture"><button type="button" data-lookreset="dim" title="Back to default">&#8634;</button></div>
+        <div class="cs-row"><span>Panels (lower shows more background)</span><input type="range" id="lookAlpha" min="30" max="100" step="1" aria-label="How solid the panels are"><button type="button" data-lookreset="alpha" title="Back to default">&#8634;</button></div>
+        <div class="cs-row"><span>Corner roundness</span><input type="range" id="lookRadius" min="0" max="24" step="1" aria-label="Corner roundness"><button type="button" data-lookreset="radius" title="Back to default">&#8634;</button></div>
+      </section>
+      <div class="row" style="justify-content:space-between"><button type="button" class="danger" id="lookReset">Reset everything</button><button type="button" class="primary" id="lookDone">Done</button></div>
+    </div>
+    <div class="cs-preview" id="lookPreview">
+      <div class="pv">
+        <div class="panel pv-top" data-g="Panels &amp; pop-ups">
+          <span class="logo" aria-hidden="true" data-g="Calendar"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8.5 18c0-3.2 2.4-5.2 6.5-5.2 0 3.2-2.4 5.2-6.5 5.2zM8.5 18l3-2.6"/></svg></span>
+          <b class="pv-name">Datekeeper</b>
+          <span class="search pv-search" data-g="Panels &amp; pop-ups"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="muted">Search events...</span></span>
+        </div>
+        <div class="pv-page" data-g="Page"><b>Page text</b> <span class="muted">and faint text like "9:30am"</span></div>
+        <div class="panel pv-panel" data-g="Panels &amp; pop-ups">
+          <div class="ag-day today" data-g="Calendar">Today</div>
+          <div class="ag-item" style="--ev:#2a9d8f" data-g="Panels &amp; pop-ups"><span class="ag-time">9:00a</span><span class="ag-title">Team standup</span></div>
+          <div class="ag-item prio-high" style="--ev:#e76f51" data-g="Status"><span class="ag-time">2:30p</span><span class="ag-title"><span class="urgent-mark">!</span>Dentist</span></div>
+          <div class="pv-row"><input value="An input box" data-g="Input boxes" aria-label="Sample input"><select data-g="Input boxes" aria-label="Sample dropdown"><option>A dropdown</option></select></div>
+          <div class="pv-row"><button type="button" class="pv-cal" data-g="Calendar">Add event</button><button type="button" class="pv-food" data-g="Food">Add food</button><button type="button" data-g="Panels &amp; pop-ups">Other button</button><button type="button" class="danger-solid" data-g="Status">Delete</button></div>
+          <div class="pv-row pv-pills" data-g="Status"><span class="pill expired">Expired 1</span><span class="pill soon">Use soon 2</span><span class="pill fresh">Fresh 9</span></div>
+          <div class="food-row soon" data-g="Food"><span class="f-ico" aria-hidden="true">🫐</span><span class="f-main"><span class="top"><span class="nm">Blueberries</span></span><span class="sub">Produce · Fridge · Wed, Dec 9</span></span><span class="f-left"><b>2</b><small>days left</small></span><span class="bar"><i style="width:30%"></i></span></div>
+        </div>
+      </div>
+      <p class="muted" style="font-size:12.5px">The page behind this pop-up changes too.</p>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===== Background picture: crop to the screen's shape, then upload ===== -->
+<dialog id="bgedDialog">
+  <div class="dlg-head"><h3>Set as background</h3></div>
+  <div class="row" style="margin-top:6px">
+    <label class="inline" for="bgedSlot">Use for</label><select id="bgedSlot" style="width:auto"><option value="desktop">Computer</option><option value="mobile">Phone</option></select>
+    <span class="muted" id="bgedHint"></span>
+  </div>
+  <div class="stage" id="bgedStage"><img id="bgedImg" alt="The picture to crop"><div id="bgedCrop" hidden><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
+  <div class="row">
+    <label class="check" style="margin:0"><input type="checkbox" id="bgedDoCrop"> Crop</label>
+    <label class="inline" for="bgedRatio">Shape</label><select id="bgedRatio" style="width:auto"><option value="desktop">Computer screen</option><option value="phone">Phone screen</option><option value="free">Free</option><option value="1.7778">16:9</option><option value="1.3333">4:3</option><option value="1">Square</option></select>
+    <label class="inline" for="bgedMax">Size</label><select id="bgedMax" style="width:auto"><option value="1280">Small (1280px)</option><option value="1920" selected>Medium (1920px)</option><option value="2560">Large (2560px)</option></select>
+    <span class="muted" id="bgedOut"></span>
+  </div>
+  <div class="row" style="justify-content:flex-end"><button type="button" id="bgedCancel">Cancel</button><button type="button" class="primary" id="bgedOk">Set as background</button></div>
+</dialog>
+
+<!-- ===== Add / edit food ===== -->
+<dialog id="foodDialog">
+  <div class="dlg-head">
+    <h3 id="foodHeading">Add food</h3>
+    <button type="button" id="closeFood" aria-label="Close">&times;</button>
+  </div>
+  <form id="foodForm">
+    <label for="fdName">Name</label>
+    <input id="fdName" required maxlength="120" list="foodNames" placeholder="e.g. Whole milk" autocomplete="off">
+    <div class="two">
+      <div><label for="fdType">Type</label><select id="fdType"><option>Other</option></select></div>
+      <div>
+        <label for="fdPlace">Where</label>
+        <select id="fdPlace"><option>Fridge</option><option>Freezer</option><option>Pantry</option></select>
+      </div>
+    </div>
+    <div id="fdNewTypeRow" hidden>
+      <label for="fdNewType">New type name</label>
+      <input id="fdNewType" maxlength="40" placeholder="e.g. Spices">
+    </div>
+    <label for="fdMember">For</label>
+    <select id="fdMember"><option value="">Everyone</option></select>
+    <label for="fdBought">Bought on</label>
+    <input id="fdBought" type="date" required>
+    <div class="two">
+      <div><label for="fdExpires">Expires on</label><input id="fdExpires" type="date"></div>
+      <div><label for="fdDays">or lasts (days)</label><input id="fdDays" type="number" min="0" max="3650" inputmode="numeric"></div>
+    </div>
+    <div class="muted" style="margin-top:4px">Fill in one of these two. The other is worked out for you.</div>
+    <div class="two">
+      <div><label for="fdOpenDays">Use within (days) after opening</label><input id="fdOpenDays" type="number" min="1" max="365" inputmode="numeric" placeholder="Optional"></div>
+      <div id="fdOpenedRow" hidden><label for="fdOpened">Opened on</label><input id="fdOpened" type="date"></div>
+    </div>
+    <label for="fdNotes">Notes</label>
+    <textarea id="fdNotes" maxlength="500" placeholder="Optional" style="min-height:44px"></textarea>
+    <div class="row">
+      <button class="primary" id="fdSubmit" type="submit">Add food</button>
+      <button type="button" id="fdAnother">Add &amp; add another</button>
+      <button type="button" id="fdCancel">Cancel</button>
+    </div>
+    <div class="msg" id="fdMsg"></div>
+  </form>
+  <datalist id="foodNames"></datalist>
+  <datalist id="foodTypeList"></datalist>
+</dialog>
+
+<!-- ===== Food details ===== -->
+<dialog id="foodDetail">
+  <div class="dlg-head">
+    <h3 id="fdetTitle"></h3>
+    <button type="button" id="closeFoodDetail" aria-label="Close">&times;</button>
+  </div>
+  <div id="fdetBody"></div>
+  <div class="row" id="fdetActions"></div>
+</dialog>
+
+<!-- ===== Morning alarm ===== -->
+<dialog id="alarmDialog">
+  <div class="dlg-head">
+    <h3 id="alarmTitle">Food alert</h3>
+    <button type="button" id="alarmClose" aria-label="Close">&times;</button>
+  </div>
+  <div class="muted" id="alarmSub" style="margin-top:6px"></div>
+  <div id="alarmList" style="margin-top:8px"></div>
+  <div class="row" style="justify-content:flex-end">
+    <button type="button" id="alarmDismiss">Dismiss for today</button>
+    <button type="button" id="alarmOpen" class="primary">Open Food</button>
+  </div>
+</dialog>
+
+<!-- ===== Settings (pick Customize or Modify Accounts) ===== -->
+<dialog id="settingsMenuDialog">
+  <div class="dlg-head">
+    <h3>Settings</h3>
+    <button type="button" id="closeSettingsMenu" aria-label="Close">&times;</button>
+  </div>
+  <div class="big-actions">
+    <button id="menuCustomize" type="button"><span>Customize<small>Name, icon, background pictures, colours and layout</small></span></button>
+    <button id="menuNotify" type="button"><span>Notifications &amp; reminders<small>Browser notifications, the morning food reminder</small></span></button>
+    <button id="menuAccounts" type="button"><span>Modify accounts<small>The people in your home</small></span></button>
+    <button id="menuSecurity" type="button"><span>Password<small id="menuSecurityNote">Ask for a password before anyone can use the app</small></span></button>
+    <button id="menuExport" type="button"><span>Export calendar<small>Your events as an .ics file, or a link a calendar app can follow</small></span></button>
+  </div>
+</dialog>
+
+<!-- ===== Modify Accounts ===== -->
+<dialog id="accountsDialog">
+  <div class="dlg-head">
+    <h3>Modify accounts</h3>
+    <button type="button" id="closeAccountsX" aria-label="Close">&times;</button>
+  </div>
+  <div class="muted" style="margin-top:8px">Add the people in your home, then pick who you're viewing with the Account box. Deleting someone keeps their events and feeds and moves them to Everyone.</div>
+  <div id="memberList" style="margin-top:8px"></div>
+  <form id="memberForm" class="row">
+    <input id="memberName" maxlength="40" placeholder="Add a name" style="flex:1; width:auto" required>
+    <button type="submit" class="primary">Add</button>
+  </form>
+  <div class="msg" id="acctMsg"></div>
+  <div class="row" style="justify-content:flex-end"><button id="closeAccounts">Done</button></div>
+</dialog>
+
+<!-- ===== Password ===== -->
+<dialog id="securityDialog">
+  <div class="dlg-head">
+    <h3>Password</h3>
+    <button type="button" id="closeSecurityX" aria-label="Close">&times;</button>
+  </div>
+  <div class="muted" id="secStatus" style="margin-top:8px"></div>
+  <form id="secForm" autocomplete="off">
+    <input type="text" autocomplete="username" value="household" hidden aria-hidden="true">
+    <div id="secCurrentRow"><label for="secCurrent">Current password</label><input id="secCurrent" type="password" autocomplete="current-password"></div>
+    <label for="secNew" id="secNewLabel">New password</label>
+    <input id="secNew" type="password" autocomplete="new-password" minlength="6" maxlength="200">
+    <label for="secNew2">Type it again</label>
+    <input id="secNew2" type="password" autocomplete="new-password" maxlength="200">
+    <div class="row">
+      <button type="submit" class="primary" id="secSave">Set password</button>
+      <button type="button" class="danger" id="secOff">Turn password off</button>
+    </div>
+  </form>
+  <div id="secSessions" class="row">
+    <button type="button" id="secOthers">Sign out other devices</button>
+    <button type="button" id="secLogout">Sign out here</button>
+  </div>
+  <div class="msg" id="secMsg"></div>
+  <div class="muted" style="margin-top:6px">Forgot it? Run <code>scripts/reset_password.py</code> on the server. Each device stays signed in for 6 months.</div>
+</dialog>
+
+<!-- ===== Export calendar ===== -->
+<dialog id="exportDialog">
+  <div class="dlg-head">
+    <h3>Export calendar</h3>
+    <button type="button" id="closeExportX" aria-label="Close">&times;</button>
+  </div>
+  <div class="muted" style="margin-top:8px">Your own events (with their repeats and reminders) as a standard calendar file. Events from feeds already live in their own calendars, so they aren't included.</div>
+  <label>Download</label>
+  <a class="btn primary" id="exportDownload" href="/api/export/events.ics?download=true" download>Download .ics file</a>
+  <div class="muted" style="margin-top:6px">Import it into Google Calendar (Settings &rarr; Import &amp; export), Outlook or Apple Calendar. It's a one-off copy.</div>
+  <label for="exportUrl">Subscribe (stays up to date)</label>
+  <div class="row" style="margin-top:0">
+    <input id="exportUrl" readonly style="flex:1; width:auto" aria-label="Subscription link">
+    <button type="button" id="exportCopy">Copy</button>
+  </div>
+  <div class="muted" style="margin-top:6px">Add this link as a subscribed calendar in a phone or computer calendar app that can reach this server (for example over Tailscale). Google Calendar can't use it: Google's servers can't reach a private server. Anyone with the link can see your events.</div>
+  <div class="row"><button type="button" id="exportReset" class="danger">Make a new link</button></div>
+  <div class="msg" id="exportMsg"></div>
+</dialog>
+
+<!-- ===== Repeating event: which times? ===== -->
+<dialog id="scopeDialog">
+  <h3 id="scopeTitle"></h3>
+  <div class="muted" id="scopeText"></div>
+  <div class="big-actions" id="scopeOptions">
+    <button type="button" data-scope="this"><span>This event</span></button>
+    <button type="button" data-scope="following"><span>This and following events</span></button>
+    <button type="button" data-scope="all"><span>All events</span></button>
+  </div>
+  <div class="row" style="justify-content:flex-end"><button type="button" id="scopeCancel">Cancel</button></div>
+</dialog>
+
+<!-- ===== Event reminder ===== -->
+<dialog id="remindDialog">
+  <div class="dlg-head">
+    <h3 id="remindTitle">Coming up</h3>
+    <button type="button" id="remindClose" aria-label="Close">&times;</button>
+  </div>
+  <div id="remindList" style="margin-top:8px"></div>
+  <div class="row" style="justify-content:flex-end">
+    <button type="button" id="remindLater">Remind me in 10 min</button>
+    <button type="button" id="remindOk" class="primary">Got it</button>
+  </div>
+</dialog>
+
+<!-- ===== Plan a meal from food that needs using ===== -->
+<dialog id="mealDialog">
+  <div class="dlg-head">
+    <h3>Plan a meal</h3>
+    <button type="button" id="closeMealX" aria-label="Close">&times;</button>
+  </div>
+  <form id="mealForm">
+    <label for="mealTitle">Meal</label>
+    <input id="mealTitle" required maxlength="200">
+    <div class="two">
+      <div><label for="mealDay">Day</label><input id="mealDay" type="date" required></div>
+      <div><label for="mealTime">Time (optional)</label><input id="mealTime" type="time"></div>
+    </div>
+    <label>Uses up</label>
+    <div id="mealItems" class="muted"></div>
+    <div class="row">
+      <button type="submit" class="primary">Add to calendar</button>
+      <button type="button" id="mealCancel">Cancel</button>
+    </div>
+    <div class="msg" id="mealMsg"></div>
+  </form>
+</dialog>
+
+<!-- ===== Are you sure? ===== -->
+<dialog id="confirmDialog">
+  <h3 id="confirmTitle"></h3>
+  <div class="muted" id="confirmText"></div>
+  <div class="row" style="justify-content:flex-end">
+    <button type="button" id="confirmNo">Cancel</button>
+    <button type="button" id="confirmYes" class="danger-solid">Delete</button>
+  </div>
+</dialog>
+
+<script src="/static/food.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+let settings = { accent: '#e88426', theme: 'auto', panel_opacity: '0.85', bg: '', bg_mobile: '', app_name: 'Datekeeper', icon: '',
+  food_alarm_on: '1', food_alarm_time: '06:00', food_alarm_pct: '20', food_overlay: '0' };
+// the calendar's accent from this browser's colours (Customize screen); events without a tag colour use it
+let calAccent = '#e88426';
+document.addEventListener('dk-look', () => {
+  const a = window.dkLook ? dkLook.accent() : calAccent;
+  if (a !== calAccent) { calAccent = a; if (typeof cal !== 'undefined') refetchSoon(); }
+});
+let members = [];
+let sources = null;     // feeds/APIs, loaded by loadSources()
+let localTags = null;   // tags used on events you added yourself, loaded by loadMeta()
+let editingId = null;
+let editingEvent = null;   // the event (or the one time of a repeating event) being edited
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (r.status === 401 && !path.startsWith('/api/login')) {   // a password was set (or this device was signed out)
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Sign in first');
+  }
+  if (!r.ok) {
+    let m = r.statusText;
+    try { const d = (await r.json()).detail; m = typeof d === 'string' ? d : 'Invalid input'; } catch {}
+    throw new Error(m);
+  }
+  return r.json();
+}
+const send = (method, body) => ({ method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const toLocalInput = d => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function readable(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299*(n>>16&255) + 0.587*(n>>8&255) + 0.114*(n&255)) > 160 ? '#1a1a1a' : '#ffffff';
+}
+function fillSelect(sel, opts, wanted) {
+  sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
+  sel.value = [...sel.options].some(o => o.value === wanted) ? wanted : sel.options[0].value;
+}
+// "2026-11-12" -> local midnight (not UTC); "2026-11-10T14:30" -> local; "...Z" -> converted to local
+function parseDT(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(s);
+}
+// only ever link to http(s) URLs
+function safeUrl(u) {
+  try { const x = new URL(u); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : ''; } catch { return ''; }
+}
+
+/* Your own events get a colour from their tag (the same tag always gets the same colour); untagged ones use the accent */
+const TAG_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#ef4444', '#84cc16'];
+function tagColor(tag) {
+  if (!tag) return calAccent;
+  let h = 0;
+  for (const ch of tag.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return TAG_COLORS[h % TAG_COLORS.length];
+}
+
+/* ---------- side window (show / hide) ---------- */
+const narrow = matchMedia('(max-width: 800px)');   // phones: the side window is a drawer that slides over the page
+function setSide(collapsed) {
+  $('side').classList.toggle('collapsed', collapsed);
+  $('toggleSide').setAttribute('aria-expanded', String(!collapsed));
+  if (!narrow.matches) store.set('cal.side', collapsed ? '1' : '0');   // the drawer always starts closed
+  if (typeof cal !== 'undefined') { cal.updateSize(); setTimeout(() => cal.updateSize(), 150); }
+}
+$('toggleSide').onclick = () => setSide(!$('side').classList.contains('collapsed'));
+$('sideScrim').onclick = () => setSide(true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && narrow.matches && !$('side').classList.contains('collapsed')) setSide(true); });
+// on a phone, close the drawer once something in it has been picked
+for (const id of ['openAdd', 'openSettingsMenu']) $(id).addEventListener('click', () => { if (narrow.matches) setSide(true); });
+narrow.addEventListener('change', () => setSide(narrow.matches ? true : store.get('cal.side', '0') === '1'));
+
+/* ---------- appearance ---------- */
+function applySettings() {
+  if (window.dkSetBgCss) dkSetBgCss(settings);
+  applyBrand();
+  applyFoodSettings();
+}
+/* the name and icon of the app, shared by every device */
+function applyBrand() {
+  const name = settings.app_name || 'Datekeeper', v = encodeURIComponent(settings.icon || '0');
+  document.title = name; $('appTitle').textContent = name;
+  document.querySelectorAll('.pv-name').forEach(el => { el.textContent = name; });
+  if (document.activeElement !== $('appName')) $('appName').value = name;
+  $('favicon').href = `/brand/icon-64.png?v=${v}`; $('touchIcon').href = `/brand/icon-180.png?v=${v}`;
+  $('iconPrev').src = `/brand/icon-192.png?v=${v}`;
+  const logo = document.querySelector('#topbar .logo');
+  logo.classList.toggle('has-img', !!settings.icon);
+  if (settings.icon) logo.replaceChildren(Object.assign(document.createElement('img'), { src: `/brand/icon-192.png?v=${v}`, alt: '' }));
+  else if (!logo.querySelector('svg')) logo.innerHTML = LOGO_SVG;
+  const thumb = (id, ver, slot) => { $(id).style.backgroundImage = ver ? `url("/api/background?slot=${slot}&v=${encodeURIComponent(ver)}")` : 'none'; };
+  thumb('bgThumbDesktop', settings.bg, 'desktop'); thumb('bgThumbMobile', settings.bg_mobile, 'mobile');
+}
+const LOGO_SVG = document.querySelector('#topbar .logo').innerHTML;
+const refetchSoon = debounce(() => cal.refetchEvents(), 300);
+/* Settings pop-up: Customize / Modify Accounts */
+$('openSettingsMenu').onclick = () => $('settingsMenuDialog').showModal();
+$('closeSettingsMenu').onclick = () => $('settingsMenuDialog').close();
+$('menuCustomize').onclick = () => { $('settingsMenuDialog').close(); $('brandMsg').textContent = ''; $('settings').showModal(); };
+$('menuNotify').onclick = () => { $('settingsMenuDialog').close(); $('notifyMsg').textContent = ''; $('notifyDialog').showModal(); };
+$('closeNotify').onclick = $('closeNotifyX').onclick = () => $('notifyDialog').close();
+$('menuAccounts').onclick = () => { $('settingsMenuDialog').close(); $('acctMsg').textContent = ''; $('accountsDialog').showModal(); };
+$('closeAccounts').onclick = $('closeAccountsX').onclick = () => $('accountsDialog').close();
+
+/* In-page "are you sure?" pop-up; resolves true only if they press the red button */
+function confirmBox({ title, text = '', yes = 'Delete' }) {
+  return new Promise(resolve => {
+    const d = $('confirmDialog');
+    $('confirmTitle').textContent = title;
+    $('confirmText').textContent = text;
+    $('confirmYes').textContent = yes;
+    $('confirmYes').onclick = () => d.close('yes');
+    $('confirmNo').onclick = () => d.close('no');
+    d.onclose = () => resolve(d.returnValue === 'yes');  // Esc counts as "no"
+    d.returnValue = '';
+    d.showModal();
+    $('confirmNo').focus();  // the safe choice is focused, so a stray Enter doesn't delete
+  });
+}
+$('closeSettings').onclick = $('closeSettingsX').onclick = () => $('settings').close();
+
+/* ---------- family members, tags, filters ---------- */
+async function loadMeta() {
+  let tags;
+  [members, tags, localTags] = await Promise.all([api('/api/members'), api('/api/tags'), api('/api/tags?scope=local')]);
+  const mOpts = [['', 'Everyone'], ...members.map(m => [String(m.id), m.name])];
+  fillSelect($('account'), mOpts, store.get('cal.member', ''));
+  store.set('cal.member', $('account').value);
+  fillSelect($('evMember'), mOpts, $('evMember').value || $('account').value);
+  fillSelect($('feedMember'), mOpts, $('feedMember').value || $('account').value);
+  fillSelect($('fdMember'), mOpts, $('fdMember').value || '');   // food defaults to Everyone, not to the account you're viewing
+  refreshFilter();
+  $('tagList').replaceChildren(...tags.map(t => { const o = document.createElement('option'); o.value = t; return o; }));
+  renderMembers();
+}
+function renderMembers() {
+  const box = $('memberList'); box.replaceChildren();
+  if (!members.length) box.appendChild(Object.assign(document.createElement('div'), { className: 'muted', textContent: 'No accounts yet. Add a name below.' }));
+  for (const m of members) {
+    const d = document.createElement('div'); d.className = 'member';
+    const n = document.createElement('span'); n.textContent = m.name;
+    const ren = document.createElement('button'); ren.type = 'button'; ren.textContent = 'Rename';
+    const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Delete'; del.className = 'danger';
+    ren.onclick = () => {
+      const input = document.createElement('input'); input.value = m.name; input.maxLength = 40; input.style.cssText = 'flex:1; width:auto';
+      const save = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Save', className: 'primary' });
+      const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel' });
+      const doSave = async () => {
+        try { await api(`/api/members/${m.id}`, send('PATCH', { name: input.value })); $('acctMsg').textContent = ''; await loadMeta(); }
+        catch (err) { $('acctMsg').textContent = err.message; }
+      };
+      save.onclick = doSave; cancel.onclick = renderMembers;
+      input.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); doSave(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); renderMembers(); }
+      };
+      d.replaceChildren(input, save, cancel); input.focus(); input.select();
+    };
+    del.onclick = async () => {
+      const ok = await confirmBox({
+        title: `Delete ${m.name}?`,
+        text: `Are you sure you want to delete ${m.name}? Their events and feeds stay on the calendar and move to Everyone.`,
+        yes: 'Yes, delete',
+      });
+      if (!ok) return;
+      try { await api(`/api/members/${m.id}`, { method: 'DELETE' }); $('acctMsg').textContent = ''; }
+      catch (err) { $('acctMsg').textContent = err.message; return; }
+      await loadMeta(); cal.refetchEvents(); runSearch();
+    };
+    d.append(n, ren, del); box.appendChild(d);
+  }
+}
+$('memberForm').onsubmit = async e => {
+  e.preventDefault();
+  try { await api('/api/members', send('POST', { name: $('memberName').value })); $('memberName').value = ''; $('acctMsg').textContent = ''; await loadMeta(); }
+  catch (err) { $('acctMsg').textContent = err.message; }
+};
+$('account').onchange = () => {
+  store.set('cal.member', $('account').value);
+  if (mode === 'food') { loadFood(); if (foodCal && !$('foodCalWrap').hidden) foodCal.refetchEvents(); if (foodView() === 'stats') loadStats(); }
+  else { cal.refetchEvents(); runSearch(); }
+};
+
+/* ---------- Filter: Everything / User Added / APIs / URL, then a source or tag ---------- */
+let filterReady = false;
+function refreshFilter() {
+  if (sources === null || localTags === null) return;  // wait until both are loaded
+  const apis = sources.filter(s => s.kind === 'canvas'), urls = sources.filter(s => s.kind === 'ics');
+  const types = [['', 'Everything'], ['local', 'User Added']];
+  if (apis.length) types.push(['api', 'APIs']);
+  if (urls.length) types.push(['url', 'URL']);
+  fillSelect($('filterType'), types, store.get('cal.ftype', ''));
+  const type = $('filterType').value;
+  store.set('cal.ftype', type);
+
+  // the second box only appears when there is something to choose between
+  let label = '', opts = null;
+  if (type === 'api' && apis.length > 1) { label = 'Which API'; opts = [['', 'All APIs'], ...apis.map(s => [String(s.id), s.name])]; }
+  else if (type === 'url' && urls.length > 1) { label = 'Which URL'; opts = [['', 'All URLs'], ...urls.map(s => [String(s.id), s.name])]; }
+  else if (type === 'local' && localTags.length) { label = 'Tag'; opts = [['', 'All user added'], ...localTags.map(t => [t, t])]; }
+  $('filterSubRow').hidden = !opts;
+  if (opts) { $('filterSubLabel').textContent = label; fillSelect($('filterSub'), opts, store.get('cal.fsub', '')); }
+  else $('filterSub').replaceChildren();
+  store.set('cal.fsub', opts ? $('filterSub').value : '');
+  if (!filterReady) { filterReady = true; cal.refetchEvents(); }  // first time: apply the remembered filter
+}
+$('filterType').onchange = () => {
+  store.set('cal.ftype', $('filterType').value);  // save the NEW choice first, or refreshFilter() would put the old one back
+  store.set('cal.fsub', '');
+  refreshFilter(); cal.refetchEvents();
+};
+$('filterSub').onchange = () => { store.set('cal.fsub', $('filterSub').value); cal.refetchEvents(); };
+
+/* ---------- calendar ---------- */
+let selecting = false;          // "Select" mode: tapping your events ticks them, for deleting several at once
+const selected = new Map();     // localId -> { title, repeat }
+const q = new URLSearchParams(location.search);  // optional ?date=2025-03-01&view=timeGridWeek
+let sideListsTimer = null, sideListsSeq = 0;   // the side window's lists (loadSideLists, further down)
+const calHeight = view => view.startsWith('timeGrid') ? Math.max(520, window.innerHeight - 130) : 'auto';
+const cal = new FullCalendar.Calendar($('cal'), {
+  initialView: q.get('view') || (window.innerWidth < 800 ? 'listWeek' : 'dayGridMonth'),
+  initialDate: q.get('date') || undefined,
+  eventDisplay: 'block',   // colored box around every event, so the box covers the whole text
+  dayMaxEvents: false,     // never collapse into "+2 more": the day cell grows instead
+  defaultTimedEventDuration: '00:01',
+  nextDayThreshold: '00:10',
+  eventMinHeight: 44,
+  customButtons: { selectMode: { text: 'Select', hint: 'Select several events to delete them at once', click: () => setSelecting(!selecting) } },
+  headerToolbar: { left: 'prev,next today', center: 'title', right: 'selectMode dayGridMonth,dayGridWeek,timeGridWeek,listWeek' },
+  buttonText: { today: 'Today', dayGridMonth: 'Month', dayGridWeek: 'Week', timeGridWeek: 'Hourly', listWeek: 'List' },
+  eventDidMount: i => {
+    i.el.title = i.event.title;  // hover shows the full title
+    if (!i.event.extendedProps.isFood) { i.el.classList.add('ev'); i.el.style.setProperty('--ev', i.event.backgroundColor); }
+    if (i.event.extendedProps.local) {   // only your own events can be selected (feed events would come back on the next sync)
+      i.el.classList.add('selectable');
+      i.el.dataset.localId = i.event.extendedProps.localId;
+      if (selected.has(i.event.extendedProps.localId)) i.el.classList.add('is-selected');
+    }
+    const prio = i.event.extendedProps.priority;
+    if (prio === 'high' || prio === 'low') i.el.classList.add(prio === 'high' ? 'prio-high' : 'prio-low');
+    if (i.event.extendedProps.repeat) {   // a small ↻ so repeating events are recognisable
+      const t = i.el.querySelector('.fc-event-title, .fc-list-event-title a');
+      if (t) { const r = document.createElement('span'); r.className = 'rep'; r.textContent = '\u21bb'; r.title = 'Repeats'; t.prepend(r); }
+    }
+    if (prio === 'high') {
+      const t = i.el.querySelector('.fc-event-title, .fc-list-event-title a');
+      if (t) { const u = document.createElement('span'); u.className = 'urgent-mark'; u.textContent = '!'; u.title = 'Urgent'; t.prepend(u); }
+    }
+    // the tag as a small coloured label, only in the List view: in the grids the colour already says it
+    const tag = i.event.extendedProps.tag;
+    if (tag && i.view.type.startsWith('list')) {
+      const t = i.el.querySelector('.fc-list-event-title a');
+      if (t) { const s = document.createElement('span'); s.className = 'tagchip'; s.textContent = tag; s.style.setProperty('--ev', i.event.backgroundColor); t.appendChild(s); }
+    }
+  },
+  viewDidMount: v => {
+    const want = calHeight(v.view.type);
+    if (cal.getOption('height') !== want) cal.setOption('height', want);
+    cal.refetchEvents();  // events are shaped differently per view (see below)
+  },
+  // the hourly grid gets its own scroll area that opens at 7am, instead of a page that starts at midnight
+  height: calHeight(q.get('view') || (window.innerWidth < 800 ? 'listWeek' : 'dayGridMonth')),
+  scrollTime: '07:00:00',
+  nowIndicator: true,
+  events: (info, ok, fail) => {
+    loadSideLists();
+    let url = `/api/events?start=${encodeURIComponent(info.startStr)}&end=${encodeURIComponent(info.endStr)}`;
+    if ($('account').value) url += `&member=${encodeURIComponent($('account').value)}`;
+    const ftype = $('filterType').value, fsub = $('filterSub').value;
+    if (ftype) url += `&kind=${ftype}`;
+    if (ftype === 'local' && fsub) url += `&tag=${encodeURIComponent(fsub)}`;
+    else if ((ftype === 'api' || ftype === 'url') && fsub) url += `&source=${encodeURIComponent(fsub)}`;
+    Promise.all([api(url), foodOverlayOn() ? foodOverlayEvents(info) : []])
+      .then(([list, food]) => ok([...food, ...list.map(e => {
+        const c = e.color || tagColor(e.extendedProps && e.extendedProps.tag);
+        // keep the server's original values so the details pop-up and Edit always see the real data
+        const orig = { title: e.title, start: e.start, end: e.end, allDay: e.allDay };
+        const out = { ...e, color: c, textColor: readable(c), extendedProps: { ...e.extendedProps, orig } };
+        if (!e.allDay && !e.end) {  // a point in time, e.g. an 11:59pm due date
+          const s = parseDT(e.start);
+          if (cal.view.type === 'timeGridWeek' && !e.extendedProps.local) {
+            // hourly grid would clip it at the bottom edge: show it in the all-day strip, which grows to fit the text
+            const t = s.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            Object.assign(out, { allDay: true, start: ymd(s), title: `${t}  ${e.title}` });
+          } else {  // keep it inside its own day instead of the default 1 h length spilling past midnight
+            const eod = new Date(s); eod.setHours(23, 59, 59, 999);
+            out.end = new Date(Math.min(s.getTime() + 60000, eod.getTime()));
+          }
+        }
+        return out;
+      })]))
+      .catch(fail);
+  },
+  dateClick: i => {
+    if (selecting) return;
+    openAdd('event');
+    $('evStart').value = i.allDay ? `${i.dateStr}T09:00` : toLocalInput(i.date);
+  },
+  eventClick: i => {
+    const p = i.event.extendedProps;
+    if (selecting) {
+      i.jsEvent.preventDefault();
+      if (p.local) toggleSelected(p.localId, { title: i.event.title, repeat: p.repeat });
+      else toast(p.isFood ? 'Food can\'t be selected here.' : `This comes from ${p.source || 'a feed'} - remove it there instead.`);
+      return;
+    }
+    if (p.isFood) { openFoodDetail(p.foodId); return; }   // a food expiry shown on the calendar
+    showEvent({ ...p.orig, extendedProps: p });
+  },
+});
+cal.render();
+
+/* ---------- select several events, then delete them together ---------- */
+function setSelecting(on) {
+  selecting = on;
+  if (!on) selected.clear();
+  root.toggleAttribute('data-selecting', on);
+  $('selBar').hidden = !on;
+  const btn = document.querySelector('#cal .fc-selectMode-button');
+  if (btn) { btn.classList.toggle('fc-button-active', on); btn.setAttribute('aria-pressed', String(on)); }
+  for (const el of document.querySelectorAll('#cal .is-selected')) el.classList.remove('is-selected');
+  updateSelBar();
+}
+
+function toggleSelected(id, info) {
+  if (selected.has(id)) selected.delete(id); else selected.set(id, info);
+  for (const el of document.querySelectorAll(`#cal [data-local-id="${id}"]`)) el.classList.toggle('is-selected', selected.has(id));
+  updateSelBar();
+}
+
+function updateSelBar() {
+  const n = selected.size;
+  $('selCount').textContent = n ? `${n} selected` : 'Tap your events to select them';
+  $('selCount').classList.toggle('hint', !n);
+  $('selDelete').disabled = !n;
+  $('selDelete').textContent = n ? `Delete ${n}` : 'Delete';
+  $('selClear').disabled = !n;
+}
+
+let toastTimer;
+function toast(text, ...actions) {   // each action: { label: 'Undo', run: async () => ... } (optional, up to two)
+  const t = $('toast');
+  $('toastText').textContent = text;
+  actions = actions.filter(Boolean);
+  ['toastAction', 'toastAction2'].forEach((id, i) => {
+    const b = $(id), a = actions[i];
+    b.hidden = !a;
+    if (a) { b.textContent = a.label; b.onclick = () => { t.hidden = true; a.run(); }; }
+  });
+  t.hidden = false;
+  const barUp = selecting || root.hasAttribute('data-food-selecting');
+  t.style.bottom = barUp ? (narrow.matches ? '250px' : '110px') : '';   // above a selection bar
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, actions.length ? 7000 : 3200);
+}
+
+$('selAll').onclick = () => {
+  const { activeStart, activeEnd } = cal.view;
+  for (const ev of cal.getEvents()) {
+    const p = ev.extendedProps, end = ev.end || ev.start;
+    if (p.local && ev.start < activeEnd && end >= activeStart && !selected.has(p.localId)) toggleSelected(p.localId, { title: ev.title, repeat: p.repeat });
+  }
+  if (!selected.size) toast('None of the events shown were added by you.');
+};
+$('selClear').onclick = () => { selected.clear(); setSelecting(true); };
+$('selDone').onclick = () => setSelecting(false);
+$('selDelete').onclick = async () => {
+  const n = selected.size; if (!n) return;
+  $('toast').hidden = true;
+  const names = [...new Set([...selected.values()].map(v => v.title))];
+  const list = names.slice(0, 4).map(t => `"${t}"`).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '');
+  const repeating = [...selected.values()].filter(v => v.repeat).length;
+  const ok = await confirmBox({
+    title: `Delete ${n} event${n === 1 ? '' : 's'}?`,
+    text: `${list} will be removed from your calendar.` +
+      (repeating ? ` ${repeating === 1 ? 'The repeating one goes' : 'Repeating ones go'} with every time ${repeating === 1 ? 'it repeats' : 'they repeat'}.` : '') +
+      ' This can\'t be undone.',
+    yes: `Delete ${n}`,
+  });
+  if (!ok) return;
+  try {
+    const r = await api('/api/local-events/delete', send('POST', { ids: [...selected.keys()] }));
+    setSelecting(false);
+    cal.refetchEvents(); loadMeta(); runSearch();
+    toast(`Deleted ${r.deleted} event${r.deleted === 1 ? '' : 's'}.`);
+  } catch (e) { toast(e.message); }
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && selecting && !document.querySelector('dialog[open]')) setSelecting(false);
+});
+
+/* ---------- event details pop-up ---------- */
+function whenText(e) {
+  const s = parseDT(e.start);
+  if (e.allDay) return s.toLocaleDateString(undefined, { dateStyle: 'full' });
+  const fmt = { dateStyle: 'medium', timeStyle: 'short' };
+  let text = s.toLocaleString(undefined, fmt);
+  if (e.end) {
+    const en = parseDT(e.end);
+    text += ' to ' + (ymd(en) === ymd(s) ? en.toLocaleTimeString(undefined, { timeStyle: 'short' }) : en.toLocaleString(undefined, fmt));
+  }
+  return text;
+}
+
+const REPEAT_WORD = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' };
+function repeatText(p) {
+  let t = `Repeats every ${REPEAT_WORD[p.repeat]}`;
+  if (p.repeatUntil) t += ` until ${parseDT(p.repeatUntil).toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+  return t;
+}
+const REMIND_TIMED = [[0, 'When it starts'], [5, '5 minutes before'], [10, '10 minutes before'], [30, '30 minutes before'],
+  [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before'], [2880, '2 days before'], [10080, '1 week before']];
+const REMIND_ALLDAY = [[0, 'On the day (9:00)'], [1440, 'The day before (9:00)'], [2880, '2 days before (9:00)'], [10080, '1 week before (9:00)']];
+function remindText(min, allDay) {
+  const hit = (allDay ? REMIND_ALLDAY : REMIND_TIMED).find(([m]) => m === min);
+  if (hit) return hit[1];
+  return min % 60 ? `${min} minutes before` : `${min / 60} hours before`;
+}
+function fillRemind(allDay, keep) {
+  const opts = [['', 'No reminder'], ...(allDay ? REMIND_ALLDAY : REMIND_TIMED).map(([m, t]) => [String(m), t])];
+  if (keep !== '' && keep != null && !opts.some(([v]) => v === String(keep))) opts.push([String(keep), remindText(Number(keep), allDay)]);
+  fillSelect($('evRemind'), opts, keep == null ? '' : String(keep));
+}
+
+/* Repeating event: "This event / This and following / All events"; resolves the choice, or null for Cancel */
+function askScope(title, text, verb) {
+  return new Promise(resolve => {
+    const d = $('scopeDialog');
+    $('scopeTitle').textContent = title;
+    $('scopeText').textContent = text;
+    for (const b of $('scopeOptions').querySelectorAll('button')) {
+      b.classList.toggle('danger', verb === 'Delete');
+      b.onclick = () => d.close(b.dataset.scope);
+    }
+    $('scopeCancel').onclick = () => d.close('');
+    d.onclose = () => resolve(d.returnValue || null);   // Esc = Cancel
+    d.returnValue = '';
+    d.showModal();
+    $('scopeCancel').focus();
+  });
+}
+
+function showEvent(e) {
+  const p = e.extendedProps || {};
+  $('evdTitle').textContent = e.title;
+  const body = $('evdBody'); body.replaceChildren();
+  const add = (text, cls) => { const el = document.createElement('div'); el.textContent = text; if (cls) el.className = cls; body.appendChild(el); return el; };
+  add(whenText(e));
+  add(p.source, 'muted');
+  if (p.tag) { const t = add(p.tag, 'tagchip solo'); t.style.display = 'inline-block'; t.style.width = 'fit-content'; }
+  if (p.priority === 'high') add('Urgent', 'prio-pill high');
+  else if (p.priority === 'low') add('Routine', 'prio-pill low');
+  const who = members.find(m => m.id === p.memberId);
+  add('For: ' + (who ? who.name : 'Everyone'), 'muted');
+  if (p.location) add('Location: ' + p.location);
+  if (p.repeat) add(repeatText(p), 'muted');
+  if (p.remind != null) add('Reminder: ' + remindText(p.remind, e.allDay), 'muted');
+  if (p.description) add(p.description, 'desc');
+
+  const actions = $('evdActions'); actions.replaceChildren();
+  const link = safeUrl(p.url);
+  if (link) {  // straight to the right page on Canvas (or the event's own link)
+    const a = document.createElement('a');
+    a.className = 'btn primary'; a.href = link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = p.sourceKind === 'canvas' ? 'Open in Canvas' : 'Open link';
+    actions.appendChild(a);
+  }
+  if (p.local) {
+    const edit = document.createElement('button'); edit.textContent = 'Edit'; edit.onclick = () => { $('eventDialog').close(); startEdit(e); };
+    const del = document.createElement('button'); del.textContent = 'Delete'; del.className = 'danger';
+    del.onclick = async () => {
+      let scope = 'all';
+      if (p.repeat) {
+        scope = await askScope(`Delete "${e.title}"?`, 'It repeats. Which times do you want to delete?', 'Delete');
+        if (!scope) return;
+      } else if (!await confirmBox({ title: `Delete "${e.title}"?`, text: 'This removes the event from your calendar.' })) return;
+      try { await api(`/api/local-events/${p.localId}?scope=${scope}&occurrence=${p.occurrence}`, { method: 'DELETE' }); }
+      catch (err) { toast(err.message); return; }
+      $('eventDialog').close(); cal.refetchEvents(); loadMeta(); runSearch();
+    };
+    actions.append(edit, del);
+  }
+  const close = document.createElement('button'); close.textContent = 'Close'; close.onclick = () => $('eventDialog').close();
+  actions.appendChild(close);
+  if (!$('eventDialog').open) $('eventDialog').showModal();
+}
+$('closeEvd').onclick = () => $('eventDialog').close();
+
+/* ---------- search ---------- */
+let searchSeq = 0;
+function hideResults() { $('searchResults').hidden = true; }
+const runSearch = debounce(async () => {
+  const text = $('searchInput').value.trim(), box = $('searchResults');
+  if (mode === 'food') { foodQuery = text; foodBy = $('searchBy').value; hideResults(); loadFood(); return; }  // in Food, the list itself is filtered
+  if (!text) { hideResults(); return; }
+  const seq = ++searchSeq;
+  let list;
+  try {
+    let url = `/api/search?q=${encodeURIComponent(text)}&by=${$('searchBy').value}`;
+    if ($('account').value) url += `&member=${encodeURIComponent($('account').value)}`;
+    list = await api(url);
+  } catch (err) { if (seq === searchSeq) { box.replaceChildren(Object.assign(document.createElement('div'), { className: 'none', textContent: err.message })); box.hidden = false; } return; }
+  if (seq !== searchSeq) return;  // a newer search already replaced this one
+  box.replaceChildren();
+  if (!list.length) box.appendChild(Object.assign(document.createElement('div'), { className: 'none', textContent: 'No matches' }));
+  for (const e of list) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'result';
+    const t = document.createElement('div'); t.className = 't'; t.textContent = e.title;
+    const m = document.createElement('div'); m.className = 'm';
+    const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = e.color || calAccent;
+    const when = document.createElement('span');
+    const s = parseDT(e.start);
+    when.textContent = e.allDay ? s.toLocaleDateString(undefined, { dateStyle: 'medium' }) : s.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    m.append(dot, when, Object.assign(document.createElement('span'), { textContent: '· ' + e.extendedProps.source }));
+    if (e.extendedProps.tag) m.appendChild(Object.assign(document.createElement('span'), { className: 'tagchip solo', textContent: e.extendedProps.tag }));
+    b.append(t, m);
+    b.onclick = () => { hideResults(); cal.gotoDate(s); showEvent(e); };  // jump to its date and open its details
+    box.appendChild(b);
+  }
+  box.hidden = false;
+}, 200);
+function syncSearchMode() {
+  const by = $('searchBy'), want = mode === 'food' ? 'food' : 'cal';
+  if (by.dataset.for !== want) {  // the two modes offer different "search by" choices
+    fillSelect(by, mode === 'food' ? [['keyword', 'Keywords'], ['category', 'Type']] : [['keyword', 'Keywords'], ['tag', 'Tag']], 'keyword');
+    by.dataset.for = want;
+  }
+  const v = by.value;
+  $('searchInput').placeholder = mode === 'food'
+    ? (v === 'category' ? 'Search by type...' : 'Search food...')
+    : (v === 'tag' ? 'Search by tag...' : 'Search events...');
+  if (v === 'tag') $('searchInput').setAttribute('list', 'tagList');
+  else if (v === 'category') $('searchInput').setAttribute('list', 'foodTypeList');
+  else $('searchInput').removeAttribute('list');
+}
+$('searchBy').onchange = () => { syncSearchMode(); runSearch(); };
+$('searchInput').oninput = runSearch;
+$('searchInput').onfocus = () => { if ($('searchInput').value.trim()) runSearch(); };
+$('searchInput').onkeydown = e => { if (e.key === 'Escape') { hideResults(); $('searchInput').blur(); } };
+document.addEventListener('click', e => { if (!e.target.closest('.search')) hideResults(); });
+
+/* ---------- Add new pop-up ---------- */
+function setTab(which) {
+  const ev = which === 'event';
+  $('evForm').hidden = !ev; $('feedForm').hidden = ev;
+  $('tabEvent').setAttribute('aria-selected', ev); $('tabFeed').setAttribute('aria-selected', !ev);
+}
+$('tabEvent').onclick = () => setTab('event');
+$('tabFeed').onclick = () => setTab('feed');
+
+function openAdd(tab) {
+  resetEventForm();
+  $('addHeading').textContent = 'Add new';
+  $('addTabs').hidden = false;
+  setTab(tab || 'event');
+  if (!$('addDialog').open) $('addDialog').showModal();
+  (tab === 'feed' ? $('feedName') : $('evTitle')).focus();
+}
+$('openAdd').onclick = () => (mode === 'food' ? openFoodAdd() : openAdd('event'));
+$('closeAdd').onclick = $('evCancel').onclick = $('feedCancel').onclick = () => $('addDialog').close();
+$('addDialog').addEventListener('close', () => { editingId = null; });
+
+function syncAllDay() {
+  const all = $('evAllDay').checked, v = $('evStart').value;
+  $('evStart').type = all ? 'date' : 'datetime-local';
+  $('evStart').value = v ? (all ? v.slice(0, 10) : (v.length > 10 ? v : v.slice(0, 10) + 'T09:00')) : '';
+  $('evEndRow').hidden = all;
+  fillRemind(all, $('evRemind').value);
+}
+$('evAllDay').onchange = syncAllDay;
+$('evRepeat').onchange = () => { $('evUntilRow').hidden = !$('evRepeat').value; if (!$('evRepeat').value) $('evUntil').value = ''; };
+
+function resetEventForm() {
+  editingId = null; editingEvent = null;
+  $('evForm').reset(); $('feedForm').reset();
+  fillRemind(false, '');
+  $('evUntilRow').hidden = true;
+  syncAllDay();
+  const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+  $('evStart').value = toLocalInput(d);
+  $('evMember').value = $('feedMember').value = $('account').value;  // default "For" = whoever you're viewing
+  $('feedColor').value = calAccent;
+  $('feedKind').onchange();
+  $('evSubmit').textContent = 'Add event';
+  $('evMsg').textContent = $('feedMsg').textContent = '';
+}
+
+function startEdit(e) {
+  const p = e.extendedProps;
+  resetEventForm();
+  $('addHeading').textContent = 'Edit event';
+  $('addTabs').hidden = true;
+  setTab('event');
+  $('evTitle').value = e.title;
+  $('evDesc').value = p.description || '';
+  $('evTag').value = p.tag || '';
+  document.querySelector(`input[name=evPriority][value=${p.priority === 'high' || p.priority === 'low' ? p.priority : 'normal'}]`).checked = true;
+  $('evMember').value = p.memberId == null ? '' : String(p.memberId);
+  $('evAllDay').checked = e.allDay;
+  syncAllDay();
+  $('evStart').value = e.allDay ? e.start.slice(0, 10) : e.start;
+  $('evEnd').value = !e.allDay && e.end ? e.end : '';
+  $('evRepeat').value = p.repeat || ''; $('evRepeat').onchange();
+  $('evUntil').value = p.repeatUntil || '';
+  fillRemind(e.allDay, p.remind == null ? '' : p.remind);
+  editingId = p.localId; editingEvent = p;
+  $('evSubmit').textContent = 'Save changes';
+  $('addDialog').showModal();
+  $('evTitle').focus();
+}
+
+$('evForm').onsubmit = async e => {
+  e.preventDefault();
+  const body = {
+    title: $('evTitle').value, description: $('evDesc').value, start: $('evStart').value, end: $('evEnd').value || null,
+    all_day: $('evAllDay').checked, tag: $('evTag').value.trim() || null,
+    member_id: $('evMember').value ? Number($('evMember').value) : null,
+    repeat: $('evRepeat').value || null, repeat_until: ($('evRepeat').value && $('evUntil').value) || null,
+    remind: $('evRemind').value === '' ? null : Number($('evRemind').value),
+    priority: document.querySelector('input[name=evPriority]:checked').value,
+  };
+  try {
+    if (editingId) {
+      let scope = 'all';
+      if (editingEvent && editingEvent.repeat) {   // ask which times the change is for
+        scope = await askScope('Save changes', 'This event repeats. Which times should change?', 'Save');
+        if (!scope) return;
+      }
+      const occ = editingEvent && editingEvent.occurrence ? `&occurrence=${editingEvent.occurrence}` : '';
+      await api(`/api/local-events/${editingId}?scope=${scope}${occ}`, send('PUT', body));
+    }
+    else await api('/api/local-events', send('POST', body));
+    $('addDialog').close();
+    await loadMeta(); cal.refetchEvents(); runSearch();
+  } catch (err) { $('evMsg').textContent = err.message; }
+};
+
+/* ---------- feeds ---------- */
+async function loadSources() {
+  const list = await api('/api/sources');
+  sources = list; refreshFilter();
+  const box = $('sources'); box.replaceChildren();
+  $('noSources').hidden = list.length > 0;
+  for (const s of list) {
+    const d = document.createElement('div'); d.className = 'src';
+    const color = document.createElement('input'); color.type = 'color'; color.value = s.color; color.title = 'Change color';
+    color.onchange = async () => { await api(`/api/sources/${s.id}`, send('PATCH', { color: color.value })); cal.refetchEvents(); };
+    const name = document.createElement('span'); name.textContent = s.name + (s.tag ? `  · ${s.tag}` : '');
+    const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove feed';
+    del.onclick = async () => {
+      const what = s.kind === 'canvas'
+        ? 'Its events will disappear from the calendar and the saved access token will be deleted from this server. You can add it again later with a token.'
+        : 'Its events will disappear from the calendar. You can add it again later.';
+      if (!await confirmBox({ title: `Remove "${s.name}"?`, text: what, yes: 'Yes, remove' })) return;
+      await api(`/api/sources/${s.id}`, { method: 'DELETE' }); refresh();
+    };
+    d.append(color, name, del); box.appendChild(d);
+    if (s.last_error) { const er = document.createElement('div'); er.className = 'err'; er.textContent = 'Sync error: ' + s.last_error; box.appendChild(er); }
+  }
+}
+function refresh() { loadSources(); loadMeta(); cal.refetchEvents(); runSearch(); }
+
+/* ---------- side window: "Up next" (the coming week) and "Use soon" (food about to go off) ---------- */
+function loadSideLists() { clearTimeout(sideListsTimer); sideListsTimer = setTimeout(renderSideLists, 150); }
+async function renderSideLists() {
+  const seq = ++sideListsSeq, now = new Date(), until = new Date(now);
+  until.setDate(until.getDate() + 8); until.setHours(0, 0, 0, 0);
+  const member = $('account').value ? `&member=${encodeURIComponent($('account').value)}` : '';
+  let events = [], food = [];
+  try {
+    [events, food] = await Promise.all([
+      api(`/api/events?start=${encodeURIComponent(ymd(now))}&end=${encodeURIComponent(ymd(until))}${member}`),
+      api(`/api/food?status=active${member}`).catch(() => []),
+    ]);
+  } catch { return; }
+  if (seq !== sideListsSeq) return;   // a newer load already replaced this one
+
+  // Up next: what hasn't finished yet, soonest first, grouped by day
+  const ends = e => e.end ? parseDT(e.end) : (e.allDay ? (d => (d.setDate(d.getDate() + 1), d))(parseDT(e.start)) : parseDT(e.start));
+  const upcoming = events.filter(e => ends(e) > now)
+    .sort((a, b) => parseDT(a.start) - parseDT(b.start) || (b.allDay - a.allDay)).slice(0, 5);
+  const box = $('agenda'); box.replaceChildren();
+  if (!upcoming.length) box.append(Object.assign(document.createElement('div'), { className: 'ag-empty', textContent: 'Nothing in the next week.' }));
+  const today = ymd(now), tomorrow = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  let lastDay = null;
+  for (const e of upcoming) {
+    const start = parseDT(e.start), day = e.allDay || start < now ? (start < now ? today : ymd(start)) : ymd(start);
+    if (day !== lastDay) {
+      lastDay = day;
+      const d = parseDT(day), label = day === today ? 'Today' : day === tomorrow ? 'Tomorrow'
+        : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+      box.append(Object.assign(document.createElement('div'), { className: 'ag-day' + (day === today ? ' today' : ''), textContent: label }));
+    }
+    const color = e.color || tagColor(e.extendedProps && e.extendedProps.tag);
+    const prio = e.extendedProps && e.extendedProps.priority;
+    const b = document.createElement('button'); b.type = 'button'; b.style.setProperty('--ev', color);
+    b.className = 'ag-item' + (prio === 'high' ? ' prio-high' : prio === 'low' ? ' prio-low' : '');
+    const time = e.allDay ? 'All day' : start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M$/i, (_, x) => x.toLowerCase());
+    b.append(Object.assign(document.createElement('span'), { className: 'ag-time', textContent: time }),
+             Object.assign(document.createElement('span'), { className: 'ag-title', textContent: e.title }));
+    if (prio === 'high') b.querySelector('.ag-title').prepend(Object.assign(document.createElement('span'), { className: 'urgent-mark', textContent: '!' }));
+    b.title = e.title + (prio === 'high' ? ' (urgent)' : '');
+    b.onclick = () => showEvent({ ...e, extendedProps: { ...(e.extendedProps || {}), orig: { title: e.title, start: e.start, end: e.end, allDay: e.allDay } } });
+    box.append(b);
+  }
+
+  // Use soon: expired first, then what runs out soonest
+  const due = food.filter(f => f.state === 'expired' || f.state === 'soon').sort((a, b) => a.days_left - b.days_left).slice(0, 5);
+  $('useSoonPanel').hidden = !due.length;
+  const fb = $('useSoon'); fb.replaceChildren();
+  for (const f of due) {
+    const n = f.days_left, left = n < 0 ? `${-n}d ago` : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `${n} days`;
+    const b = document.createElement('button'); b.type = 'button'; b.className = `ag-item ${f.state}`;
+    b.append(Object.assign(document.createElement('span'), { className: 'ag-time', textContent: left }),
+             Object.assign(document.createElement('span'), { className: 'ag-title', textContent: f.name }));
+    b.title = `${f.name}: ${leftText(f)}`;
+    b.onclick = () => openFoodDetail(f.id);
+    fb.append(b);
+  }
+}
+$('useSoonOpen').onclick = () => setMode('food');
+
+$('feedKind').onchange = () => {
+  const canvas = $('feedKind').value === 'canvas';
+  $('tokenRow').hidden = !canvas; $('feedToken').required = canvas;
+  $('feedUrlLabel').textContent = canvas ? 'Canvas address' : 'iCal / .ics feed URL';
+  $('feedUrl').placeholder = canvas ? 'https://yourschool.instructure.com' : 'https://...';
+};
+$('feedForm').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api('/api/sources', send('POST', {
+      name: $('feedName').value, url: $('feedUrl').value, color: $('feedColor').value, kind: $('feedKind').value,
+      token: $('feedToken').value || null, tag: $('feedTag').value.trim() || null,
+      member_id: $('feedMember').value ? Number($('feedMember').value) : null,
+    }));
+    $('addDialog').close(); refresh();
+  } catch (err) { $('feedMsg').textContent = err.message; }
+};
+$('sync').onclick = async () => { $('sync').disabled = true; try { await api('/api/sync', { method: 'POST' }); } finally { $('sync').disabled = false; } refresh(); };
+
+/* ---------- reminders before your events ---------- */
+let remindShown = [];   // the reminders in the open pop-up
+const snoozed = () => { try { return JSON.parse(store.get('cal.snooze', '{}')); } catch { return {}; } };
+function untilText(e) {
+  const mins = Math.round((parseDT(e.start) - new Date()) / 60000);
+  if (e.allDay) return ymd(parseDT(e.start)) === ymd(new Date()) ? 'Today' : parseDT(e.start).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  if (mins <= 0) return 'Now';
+  if (mins < 60) return `In ${mins} minute${mins === 1 ? '' : 's'}`;
+  if (mins < 24 * 60) return `In ${Math.round(mins / 60)} hour${Math.round(mins / 60) === 1 ? '' : 's'}`;
+  return parseDT(e.start).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+}
+async function checkReminders() {
+  let r;
+  try { r = await api('/api/reminders' + ($('account').value ? `?member=${encodeURIComponent($('account').value)}` : '')); } catch { return; }
+  const now = Date.now(), snooze = snoozed();
+  const due = r.items.filter(e => !(snooze[e.key] > now));
+  if (!due.length) return;
+  // a desktop notification too (once per reminder), if allowed
+  if ('Notification' in window && Notification.permission === 'granted') {
+    let told; try { told = new Set(JSON.parse(store.get('cal.told', '[]'))); } catch { told = new Set(); }
+    for (const e of due) if (!told.has(e.key)) {
+      try { new Notification(e.title, { body: `${untilText(e)} · ${whenText(e)}`, tag: e.key }); } catch {}
+      told.add(e.key);
+    }
+    store.set('cal.told', JSON.stringify([...told].slice(-200)));
+  }
+  if (document.querySelector('dialog[open]')) return;   // never on top of something you're doing; next minute instead
+  remindShown = due;
+  const list = $('remindList'); list.replaceChildren();
+  for (const e of due) {
+    const row = document.createElement('div'); row.className = 'remind-item';
+    row.append(Object.assign(document.createElement('b'), { textContent: e.title }),
+               Object.assign(document.createElement('div'), { className: 'muted', textContent: `${untilText(e)} · ${whenText(e)}` }));
+    list.append(row);
+  }
+  $('remindTitle').textContent = due.length === 1 ? 'Coming up' : `${due.length} things coming up`;
+  $('remindDialog').showModal();
+}
+$('remindOk').onclick = async () => {
+  $('remindDialog').close();
+  try { await api('/api/reminders/dismiss', send('POST', { keys: remindShown.map(e => e.key) })); } catch {}
+};
+$('remindLater').onclick = () => {
+  const s = snoozed(), until = Date.now() + 10 * 60000, now = Date.now();
+  for (const k of Object.keys(s)) if (s[k] < now) delete s[k];
+  for (const e of remindShown) s[e.key] = until;
+  store.set('cal.snooze', JSON.stringify(s));
+  $('remindDialog').close();
+};
+$('remindClose').onclick = () => $('remindLater').onclick();   // closing = ask again later, not "seen"
+setInterval(checkReminders, 60000);
+
+/* ---------- password ---------- */
+let auth = { required: false, signed_in: false };
+async function loadAuth() {
+  try { auth = await api('/api/auth'); } catch { return; }
+  $('menuSecurityNote').textContent = auth.required ? 'On: a password is needed to use the app' : 'Ask for a password before anyone can use the app';
+}
+function renderSecurity() {
+  const on = auth.required;
+  $('secStatus').textContent = on
+    ? `A password is needed to use the app.${auth.sessions ? ` ${auth.sessions} device${auth.sessions === 1 ? ' is' : 's are'} signed in.` : ''}`
+    : 'Off: anyone who can reach the app can use it. Set a password to ask for it on every device (it stays signed in afterwards).';
+  $('secCurrentRow').hidden = !on;
+  $('secNewLabel').textContent = on ? 'New password' : 'Password';
+  $('secSave').textContent = on ? 'Change password' : 'Set password';
+  $('secOff').hidden = !on;
+  $('secSessions').hidden = !on;
+  for (const id of ['secCurrent', 'secNew', 'secNew2']) $(id).value = '';
+  hidePasswords($('secForm'));
+  $('secMsg').textContent = ''; $('secMsg').className = 'msg';
+}
+$('menuSecurity').onclick = async () => { $('settingsMenuDialog').close(); await loadAuth(); renderSecurity(); $('securityDialog').showModal(); };
+$('closeSecurityX').onclick = () => $('securityDialog').close();
+function secDone(text) { $('secMsg').textContent = text; $('secMsg').className = 'msg ok'; }
+$('secForm').onsubmit = async e => {
+  e.preventDefault();
+  if ($('secNew').value.length < 6) { $('secMsg').textContent = 'Use at least 6 characters.'; return; }
+  if ($('secNew').value !== $('secNew2').value) { $('secMsg').textContent = 'The two passwords don\'t match.'; return; }
+  hidePasswords($('secForm'));   // hidden again before sending, so the browser can offer to save it
+  try {
+    await api('/api/auth/password', send('PUT', { current: $('secCurrent').value, new: $('secNew').value }));
+    const was = auth.required;
+    await loadAuth(); renderSecurity();
+    secDone(was ? 'Changed. Other devices need the new password.' : 'Password set. Other devices will be asked for it.');
+  } catch (err) { $('secMsg').textContent = err.message; }
+};
+$('secOff').onclick = async () => {
+  if (!$('secCurrent').value) { $('secMsg').textContent = 'Type the current password first.'; $('secCurrent').focus(); return; }
+  if (!await confirmBox({ title: 'Turn the password off?', text: 'Anyone who can reach the app will be able to use it again.', yes: 'Turn off' })) return;
+  try { await api('/api/auth/password', send('PUT', { current: $('secCurrent').value, new: '' })); await loadAuth(); renderSecurity(); secDone('Password turned off.'); }
+  catch (err) { $('secMsg').textContent = err.message; }
+};
+$('secOthers').onclick = async () => {
+  try { const r = await api('/api/auth/sign-out-others', { method: 'POST' }); await loadAuth(); renderSecurity(); secDone(`Signed out ${r.signed_out} other device${r.signed_out === 1 ? '' : 's'}.`); }
+  catch (err) { $('secMsg').textContent = err.message; }
+};
+$('secLogout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login'; };
+
+/* ---------- export ---------- */
+$('menuExport').onclick = async () => {
+  $('settingsMenuDialog').close();
+  $('exportMsg').textContent = '';
+  const m = $('account').value;
+  $('exportDownload').href = '/api/export/events.ics?download=true' + (m ? `&member=${encodeURIComponent(m)}` : '');
+  try { $('exportUrl').value = location.origin + (await api('/api/export/link')).path + (m ? `&member=${encodeURIComponent(m)}` : ''); } catch (err) { $('exportMsg').textContent = err.message; }
+  $('exportDialog').showModal();
+};
+$('closeExportX').onclick = () => $('exportDialog').close();
+$('exportCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('exportUrl').value); $('exportMsg').className = 'msg ok'; $('exportMsg').textContent = 'Copied.'; }
+  catch { $('exportUrl').select(); $('exportMsg').className = 'msg'; $('exportMsg').textContent = 'Press Ctrl+C (or long-press) to copy it.'; }
+};
+$('exportReset').onclick = async () => {
+  if (!await confirmBox({ title: 'Make a new link?', text: 'Calendar apps using the old link will stop getting updates until you give them the new one.', yes: 'Make new link' })) return;
+  try { $('exportUrl').value = location.origin + (await api('/api/export/link/reset', { method: 'POST' })).path; $('exportMsg').className = 'msg ok'; $('exportMsg').textContent = 'New link made. The old one no longer works.'; }
+  catch (err) { $('exportMsg').className = 'msg'; $('exportMsg').textContent = err.message; }
+};
+
+/* ---------- start ---------- */
+if (q.get('ftype') !== null) store.set('cal.ftype', q.get('ftype'));  // ?ftype=url&fsub=3 preselects the Filter (screenshots)
+if (q.get('fsub') !== null) store.set('cal.fsub', q.get('fsub'));
+setSide(narrow.matches || (q.get('side') ?? store.get('cal.side', '0')) === '1');
+syncSearchMode();
+applySettings();
+resetEventForm();
+loadSources();
+loadMeta().then(() => { cal.refetchEvents(); if (mode === 'food') loadFood(); });
+initFood();
+loadAuth();
+setTimeout(checkReminders, 1500);
+(async () => {
+  try { settings = await api('/api/settings'); } catch {}
+  if (window.dkLook) dkLook.seed(settings);   // the first time in this browser: keep the look the home already had
+  applySettings();
+  $('feedColor').value = calAccent;
+  cal.refetchEvents();
+})();
+// optional URL hooks, handy for screenshots: ?dialog=add|feed|settings, ?search=text&by=tag
+if (q.get('dialog') === 'add') openAdd('event');
+if (q.get('dialog') === 'feed') openAdd('feed');
+if (q.get('dialog') === 'settings') $('settings').showModal();
+if (q.get('dialog') === 'accounts') $('accountsDialog').showModal();
+if (q.get('menu')) $('openSettingsMenu').click();
+if (q.get('rmsrc')) setTimeout(() => {  // ?rmsrc=Canvas presses the x next to that external calendar
+  [...document.querySelectorAll('#sources .src')].find(r => r.textContent.includes(q.get('rmsrc')))?.querySelector('button')?.click();
+}, 1800);
+if (q.get('pickfilter')) setTimeout(() => {  // ?pickfilter=local really changes the Filter box, like a click would
+  $('filterType').value = q.get('pickfilter'); $('filterType').dispatchEvent(new Event('change'));
+}, 2500);
+if (q.get('ask')) setTimeout(() => {  // ?ask=Name opens the "delete this account?" pop-up for that account
+  $('accountsDialog').showModal();
+  [...document.querySelectorAll('#memberList .member')].find(r => r.textContent.startsWith(q.get('ask')))?.querySelector('button.danger')?.click();
+}, 1500);
+if (q.get('search')) { $('searchBy').value = q.get('by') || 'keyword'; syncSearchMode(); $('searchInput').value = q.get('search'); runSearch(); }
+if (q.get('pick')) setTimeout(() => document.querySelector('.result')?.click(), 1500);  // ?pick=1 opens the first search result
+if (q.get('click')) setTimeout(() => {  // ?click=Dentist clicks the calendar event containing that text; &edit=1 then presses Edit
+  [...document.querySelectorAll('.fc-event')].find(x => x.textContent.includes(q.get('click')))?.click();
+  if (q.get('edit')) setTimeout(() => [...document.querySelectorAll('#evdActions button')].find(b => b.textContent === 'Edit')?.click(), 400);
+}, 2500);
+// An eye button in every password box: shows or hides what is typed.
+function hidePasswords(root) {
+  root.querySelectorAll('.pw > button.eye[aria-pressed="true"]').forEach(b => b.click());
+}
+document.querySelectorAll('input[type=password]').forEach(input => {
+  const wrap = document.createElement('span');
+  wrap.className = 'pw';
+  input.before(wrap);
+  wrap.append(input);
+  const eye = document.createElement('button');
+  eye.type = 'button'; eye.className = 'eye';
+  eye.innerHTML = '<svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
+    + '<svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  const label = show => { eye.setAttribute('aria-pressed', String(show)); eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); eye.title = eye.getAttribute('aria-label'); };
+  label(false);
+  eye.onclick = () => { const show = input.type === 'password'; input.type = show ? 'text' : 'password'; label(show); input.focus(); };
+  wrap.append(eye);
+});
+</script>
+<script src="/static/customize.js"></script>
+</body>
+</html>

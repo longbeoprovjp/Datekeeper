@@ -1,0 +1,5 @@
+# Optional: read dates off package photos (OCR) and recognise food in photos (CLIP), on this machine.
+-r requirements.txt
+rapidocr==3.10.0
+onnxruntime==1.32.0
+tokenizers==0.23.3

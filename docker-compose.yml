@@ -1,0 +1,19 @@
+services:
+  calendar:
+    build: .
+    image: datekeeper
+    ports:
+      # 8001 by default so it can run next to the systemd copy on 8000.  Use PORT=8000 docker compose up -d
+      # once you've retired that one.
+      - "${PORT:-8001}:8000"
+    volumes:
+      # Kept separate from ./data (used by the non-Docker copy) so the two never write to one database.
+      # Create the folder yourself first (mkdir -p docker-data); if Docker creates it, it is root-owned.
+      - ./docker-data:/data
+      # The food-photo model (scripts/get_models.py puts it here). Read-only; without it the feature is just off.
+      - ./models:/srv/models:ro
+    environment:
+      - TZ=${TZ:-America/Chicago}   # the food alarm and "today" follow this clock
+      - SYNC_MINUTES=15
+      - DASHBOARD_KEY=${DASHBOARD_KEY:-}   # optional: lets the home dashboard read /api/dashboard (set it in .env)
+    restart: unless-stopped

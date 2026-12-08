@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f9e5b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Scan Food</title>
+<link rel="manifest" href="/static/scan.webmanifest">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="icon" type="image/png" href="/static/icon-192.png">
+<meta name="apple-mobile-web-app-title" content="Scan Food">
+<!-- Barcode reading in the browser (works on iPhone too, which has no built-in barcode reader for web pages) -->
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  /* same design tokens as the main app, with Food's green accent */
+  :root {
+    --accent:#2f9e5b; --accent-fg:#ffffff;
+    --bg:#f4f2ee; --panel:#ffffff; --surface-2:#f8f6f3; --fg:#1f1c19; --muted:#6b645c; --line:#e3ddd5; --line-strong:#d2cbc1;
+    --warn:#d98200; --bad:#c0392b;
+    --shadow:0 1px 2px rgba(30,20,10,.05), 0 4px 16px rgba(30,20,10,.05);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#141210; --panel:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c;
+      --line-strong:#45403a; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg:#141210; --panel:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c;
+    --line-strong:#45403a; --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); color-scheme: dark; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--fg); -webkit-font-smoothing:antialiased;
+    font:16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  header { display:flex; align-items:center; gap:10px; padding:14px 16px; max-width:560px; margin:0 auto; }
+  header h1 { margin:0; font-size:19px; font-weight:700; letter-spacing:-.01em; flex:1; }
+  .logo { width:32px; height:32px; border-radius:9px; display:grid; place-items:center; background:var(--accent); color:var(--accent-fg); flex:none; }
+  .logo svg, .i { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  header a { color:var(--fg); text-decoration:none; font-size:14px; font-weight:550; padding:7px 12px; border:1px solid var(--line-strong);
+             border-radius:10px; background:var(--panel); }
+  main { max-width:560px; margin:0 auto; padding:0 16px 32px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:12px; box-shadow:var(--shadow); }
+  #reader { width:100%; border-radius:10px; overflow:hidden; background:#000; min-height:0; }
+  #reader video { width:100% !important; display:block; }
+  #reader:empty { display:none; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { min-width:0; }
+  .grow { flex:1; }
+  input, select, button {
+    font:inherit; color:inherit; border-radius:11px; border:1px solid var(--line-strong);
+    background:var(--panel); padding:10px 12px; min-height:46px; width:100%;
+  }
+  input:focus, select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  button { cursor:pointer; width:auto; font-weight:550; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:600; }
+  button.big { width:100%; font-size:17px; min-height:50px; }
+  button:disabled { opacity:.55; cursor:default; }
+  label { display:block; font-size:13px; font-weight:550; color:var(--muted); margin:12px 0 5px; }
+  .divider { display:flex; align-items:center; gap:10px; margin:16px 0 4px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.07em; font-weight:650; }
+  .divider::before, .divider::after { content:""; flex:1; border-top:1px solid var(--line); }
+  .hint { font-size:13px; color:var(--muted); margin:8px 0 0; }
+  .msg { padding:10px 12px; border-radius:10px; font-size:14px; margin-top:10px; }
+  .msg.warn { background:color-mix(in srgb, var(--warn) 18%, transparent); }
+  .msg.bad { background:color-mix(in srgb, var(--bad) 18%, transparent); }
+  .msg.ok { background:color-mix(in srgb, var(--accent) 18%, transparent); }
+  .product { display:flex; gap:12px; align-items:flex-start; }
+  .product img { width:72px; height:72px; object-fit:contain; border-radius:8px; background:#fff; flex:none; }
+  .product .meta { font-size:14px; color:var(--muted); }
+  .product .code { font-family:ui-monospace, monospace; font-size:13px; color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  .or { text-align:center; font-size:12px; color:var(--muted); align-self:end; padding-bottom:12px; }
+  .when { display:grid; grid-template-columns:1fr auto 1fr; gap:0 8px; }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:14px; }
+  .recent { list-style:none; margin:0; padding:0; }
+  .recent li { display:flex; justify-content:space-between; gap:8px; padding:8px 0; border-top:1px solid var(--line); font-size:15px; }
+  .recent li:first-child { border-top:0; }
+  .recent .d { color:var(--muted); white-space:nowrap; }
+  h2 { font-size:15px; margin:0 0 6px; }
+  .photo-btn { width:100%; margin-top:8px; }
+  .chips { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+  .chip { text-align:left; width:100%; padding:8px 12px; min-height:0; }
+  .chip b { display:block; font-size:15px; }
+  .chip span { font-size:12px; color:var(--muted); }
+  .chip[aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 16%, transparent); }
+  details.ocr { font-size:12px; color:var(--muted); margin-top:6px; }
+  details.ocr pre { white-space:pre-wrap; margin:4px 0 0; font:inherit; }
+  .guesses { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .guesses button { min-height:36px; padding:6px 12px; border-radius:999px; font-size:14px; }
+  .guesses button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  .guesses .q { width:100%; font-size:13px; color:var(--muted); }
+  #photoPanel { margin-top:10px; }
+  .pic { position:relative; touch-action:none; user-select:none; -webkit-user-select:none; border-radius:10px; overflow:hidden;
+         border:1px solid var(--line); background:#fff; }
+  .pic img { display:block; width:100%; max-height:55vh; object-fit:contain; pointer-events:none; }
+  #sel { position:absolute; border:2px solid var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent);
+         box-shadow:0 0 0 9999px rgba(0,0,0,.25); pointer-events:none; }
+  .pic-tools { flex-wrap:wrap; margin-top:8px; }
+  .pic-tools button { flex:1; min-width:30%; }
+  .zoom { position:fixed; inset:0; z-index:10; background:#000; overflow:auto; }
+  .zoom img { display:block; width:200%; max-width:none; }
+  .zoom button { position:fixed; top:calc(env(safe-area-inset-top) + 10px); right:12px; }
+  details.shop summary { cursor:pointer; font-weight:650; font-size:15px; list-style:none; display:flex; align-items:center; gap:8px; }
+  details.shop summary::-webkit-details-marker { display:none; }
+  details.shop summary::after { content:"Show"; margin-left:auto; font-size:13px; font-weight:550; color:var(--muted); }
+  details.shop[open] summary::after { content:"Hide"; }
+  .shop-list { list-style:none; margin:8px 0 0; padding:0; }
+  .shop-list li { border-top:1px solid var(--line); }
+  .shop-list button { width:100%; justify-content:flex-start; border:0; background:transparent; padding:10px 2px; min-height:48px; font-weight:500; text-align:left; }
+  .shop-list button::before { content:""; width:22px; height:22px; flex:none; border-radius:7px; border:2px solid var(--line-strong); }
+  .shop-list .done button { color:var(--muted); text-decoration:line-through; }
+  .shop-list .done button::before { border-color:var(--accent); background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/15px no-repeat; }
+  .shop-list .note { color:var(--muted); font-size:13px; margin-left:6px; text-decoration:none; }
+  .recent .tick { color:var(--accent); font-size:13px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 8v8M11 8v8M14 8v8M17 8v8"/></svg></span>
+  <h1>Scan food</h1>
+  <a href="/">Open the app</a>
+</header>
+
+<main>
+  <!-- the shopping list: adding food ticks it off, or tick things by hand -->
+  <section class="card" id="shopCard" hidden>
+    <details class="shop" id="shopDetails">
+      <summary id="shopSummary">Shopping list</summary>
+      <ul class="shop-list" id="shopList"></ul>
+      <p class="hint">Adding food here ticks it off. Tap an item to tick it by hand.</p>
+    </details>
+  </section>
+
+  <!-- 1. get a barcode: camera, a USB/Bluetooth scanner, or typing it -->
+  <section class="card" id="scanCard">
+    <div id="reader"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="camBtn" class="primary grow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Start camera</span></button>
+    </div>
+    <div id="camMsg" class="msg warn" hidden></div>
+    <div class="divider">or</div>
+    <label for="code">Type the barcode, or use a barcode scanner</label>
+    <form class="row" id="codeForm" autocomplete="off">
+      <input id="code" class="grow" inputmode="numeric" pattern="[0-9]*" placeholder="e.g. 3017624010701" enterkeyhint="search">
+      <button type="submit">Look up</button>
+    </form>
+    <div class="divider">No barcode?</div>
+    <button id="recogBtn" type="button" style="margin-top:8px; width:100%" hidden>Take a photo of the food</button>
+    <input type="file" id="recogInput" accept="image/*" capture="environment" hidden>
+    <button id="noCode" type="button" style="margin-top:8px; width:100%">Add it by name</button>
+    <div id="recogMsg" class="msg" hidden></div>
+  </section>
+
+  <!-- 2. check what it is and add it -->
+  <section class="card" id="itemCard" hidden>
+    <div class="product">
+      <img id="pImg" alt="" hidden>
+      <div class="grow">
+        <div class="code" id="pCode"></div>
+        <div class="meta" id="pMeta"></div>
+      </div>
+    </div>
+    <div id="pMsg" class="msg" hidden></div>
+    <div id="guesses" class="guesses" hidden></div>
+
+    <form id="foodForm" autocomplete="off">
+      <label for="fName">Name</label>
+      <input id="fName" required maxlength="120" list="nameList">
+      <datalist id="nameList"></datalist>
+      <div class="grid2">
+        <div><label for="fType">Type</label><select id="fType"></select></div>
+        <div><label for="fPlace">Kept in</label>
+          <select id="fPlace"><option>Fridge</option><option>Freezer</option><option>Pantry</option></select></div>
+      </div>
+      <div class="when">
+        <div><label for="fExp">Expires on</label><input id="fExp" type="date"></div>
+        <div class="or">or</div>
+        <div><label for="fDays">Lasts (days)</label><input id="fDays" type="number" min="0" max="3650" inputmode="numeric"></div>
+      </div>
+      <p class="hint" id="whenHint"></p>
+      <button type="button" id="photoBtn" class="photo-btn" hidden>Read the date from a photo</button>
+      <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
+      <div id="dateMsg" class="msg" hidden></div>
+      <div id="dateChoices" class="chips"></div>
+      <details class="ocr" id="ocrText" hidden><summary>Text it read</summary><pre></pre></details>
+      <div id="photoPanel" hidden>
+        <div class="pic" id="picBox"><img id="picImg" alt="The photo of the date"><div id="sel" hidden></div></div>
+        <div class="row pic-tools">
+          <button type="button" id="picToggle">Show original</button>
+          <button type="button" id="picZoom">Enlarge</button>
+          <button type="button" id="picRead" class="primary" disabled>Read selected part</button>
+        </div>
+        <p class="hint">Drag a box around the date to read just that part, up close. Too faded for the machine?
+          Read it yourself here (Enlarge, then pinch to zoom) and set the date above - your guess beats a wrong one.</p>
+      </div>
+      <div class="grid2">
+        <div><label for="fOpen">Use within N days of opening</label>
+          <input id="fOpen" type="number" min="1" max="365" inputmode="numeric" placeholder="optional"></div>
+        <div><label for="fFor">For</label><select id="fFor"><option value="">Everyone</option></select></div>
+      </div>
+      <div class="actions">
+        <button type="button" id="cancelBtn">Cancel</button>
+        <button type="submit" class="primary">Add &amp; scan next</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" id="recentCard" hidden>
+    <h2>Added just now</h2>
+    <ul class="recent" id="recent"></ul>
+  </section>
+</main>
+
+<div id="zoom" class="zoom" hidden><img id="zoomImg" alt="The photo, enlarged"><button type="button" id="zoomClose" class="primary">Close</button></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+
+function signIn() { location.href = '/login?next=/scan'; }
+async function api(path, opts = {}) {
+  const r = await fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { signIn(); throw new Error('Sign in first'); }
+  let body = null; try { body = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((body && body.detail) || `Error ${r.status}`);
+  return body;
+}
+function msg(el, text, kind) { el.textContent = text || ''; el.className = 'msg ' + (kind || ''); el.hidden = !text; }
+
+/* ---------- theme & lists from the main app ---------- */
+let current = null;      // the barcode lookup being added (null when adding by name)
+let lastEdited = 'days'; // which of "Expires on" / "Lasts" was touched last
+
+(async () => {
+  try { const s = await api('/settings'); if (s.theme === 'light' || s.theme === 'dark') document.documentElement.dataset.theme = s.theme; } catch (_) {}
+  try {
+    const types = await api('/food/types');
+    $('fType').replaceChildren(...types.map(t => new Option(t, t)));
+  } catch (_) {}
+  try {
+    const members = await api('/members');
+    for (const m of members) $('fFor').append(new Option(m.name, m.id));
+    const saved = localStorage.getItem('scan.for'); if (saved != null) $('fFor').value = saved;
+  } catch (_) {}
+  try { $('photoBtn').hidden = !(await api('/food/read-date')).available; } catch (_) {}
+  try { $('recogBtn').hidden = !(await api('/food/recognize')).available; } catch (_) {}
+  try {
+    const names = await api('/food/names');
+    $('nameList').replaceChildren(...names.map(n => new Option(n)));
+  } catch (_) {}
+})();
+
+/* ---------- shopping list ---------- */
+async function loadShop() {
+  let items;
+  try { items = await api('/shopping'); } catch (_) { return; }
+  const left = items.filter(i => !i.done);
+  $('shopCard').hidden = !items.length;
+  $('shopSummary').textContent = left.length ? `Shopping list · ${left.length} to buy` : 'Shopping list · all done';
+  $('shopList').replaceChildren(...[...left, ...items.filter(i => i.done)].map(it => {
+    const li = document.createElement('li'); if (it.done) li.className = 'done';
+    const b = document.createElement('button'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(it.done));
+    b.append(it.name);
+    if (it.note) { const n = document.createElement('span'); n.className = 'note'; n.textContent = it.note; b.append(n); }
+    b.onclick = async () => { try { await api('/shopping/' + it.id, { method: 'PATCH', body: JSON.stringify({ done: !it.done }) }); } catch (_) {} loadShop(); };
+    li.append(b); return li;
+  }));
+}
+try { $('shopDetails').open = localStorage.getItem('scan.shopOpen') === '1'; } catch (_) {}
+$('shopDetails').addEventListener('toggle', () => { try { localStorage.setItem('scan.shopOpen', $('shopDetails').open ? '1' : '0'); } catch (_) {} });
+loadShop();
+
+/* ---------- camera ---------- */
+let scanner = null, scanning = false, busy = false;
+
+function cameraUnavailableReason() {
+  if (!window.isSecureContext) return 'The camera only works over HTTPS. Open this page through your https:// address ' +
+    '(see the README, "Scanning with your phone"), or type the barcode below.';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'This browser can\'t use the camera here. Type the barcode below.';
+  if (!window.Html5Qrcode) return 'The barcode reader didn\'t load (no internet?). Type the barcode below.';
+  return '';
+}
+
+async function startCamera() {
+  const why = cameraUnavailableReason();
+  if (why) { msg($('camMsg'), why, 'warn'); return; }
+  msg($('camMsg'), '');
+  const F = Html5QrcodeSupportedFormats;
+  scanner = scanner || new Html5Qrcode('reader', {
+    formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.ITF],
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+    verbose: false,
+  });
+  $('camBtn').disabled = true;
+  try {
+    await scanner.start({ facingMode: 'environment' },
+      { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      onCode, () => {});
+    scanning = true;
+    $('camBtn').querySelector('span').textContent = 'Stop camera';
+  } catch (e) {
+    msg($('camMsg'), 'Couldn\'t start the camera: ' + (e && e.message || e) + '. Allow camera access for this site, or type the barcode below.', 'warn');
+  }
+  $('camBtn').disabled = false;
+}
+
+async function stopCamera() {
+  if (scanner && scanning) { try { await scanner.stop(); } catch (_) {} }
+  scanning = false;
+  $('camBtn').querySelector('span').textContent = 'Start camera';
+}
+
+$('camBtn').onclick = () => (scanning ? stopCamera() : startCamera());
+
+function onCode(text) {
+  if (busy || !$('itemCard').hidden) return;    // one item at a time
+  const code = String(text).replace(/\D/g, '');
+  if (code.length < 6 || code.length > 14) return;
+  if (navigator.vibrate) navigator.vibrate(60);
+  stopCamera();
+  lookup(code);
+}
+
+/* ---------- typing or a barcode scanner (they "type" the digits and press Enter) ---------- */
+$('codeForm').onsubmit = e => {
+  e.preventDefault();
+  const code = $('code').value.replace(/\D/g, '');
+  if (code.length < 6 || code.length > 14) { msg($('camMsg'), 'A barcode is 6 to 14 digits.', 'warn'); return; }
+  msg($('camMsg'), '');
+  lookup(code);
+};
+
+$('noCode').onclick = () => { stopCamera(); showItem(null); };
+
+/* ---------- look up and fill the form ---------- */
+async function lookup(code) {
+  busy = true;
+  $('code').value = code;
+  try {
+    showItem(await api('/food/barcode/' + code));
+  } catch (e) {
+    msg($('camMsg'), e.message, 'bad');
+  }
+  busy = false;
+}
+
+function setWhen(days) {
+  $('fDays').value = days == null ? '' : days;
+  $('fExp').value = days == null ? '' : addDays(today(), +days);
+  lastEdited = 'days';
+}
+
+function showItem(info) {
+  current = info;
+  $('scanCard').hidden = true;
+  $('itemCard').hidden = false;
+  const s = (info && info.suggest) || { category: 'Other', place: 'Fridge', shelf_days: 7, open_days: null, basis: 'guess' };
+
+  $('pCode').textContent = info ? 'Barcode ' + info.code : 'No barcode';
+  $('pMeta').textContent = info ? [info.brand, info.quantity].filter(Boolean).join(' · ') : '';
+  $('pImg').hidden = !(info && info.image);
+  if (info && info.image) $('pImg').src = info.image;
+
+  $('fName').value = info ? info.name : '';
+  const type = (info && info.category) || s.category || 'Other';
+  if (![...$('fType').options].some(o => o.value === type)) $('fType').append(new Option(type, type));
+  $('fType').value = type;
+  $('fPlace').value = s.place || 'Fridge';
+  $('fOpen').value = s.open_days || '';
+  setWhen(s.shelf_days);
+
+  let note = '', kind = 'ok';
+  if (info && info.error) { note = info.error + '. Type the name and it will be remembered for this barcode.'; kind = 'warn'; }
+  else if (info && !info.found) { note = 'This barcode isn\'t known yet. Type the name - it will be remembered for next time.'; kind = 'warn'; }
+  else if (info && info.source === 'user') note = 'You\'ve added this before.';
+  else if (info) note = 'Found in Open Food Facts. Check the name and type.';
+  if (info && info.in_stock) note += ` You already have ${info.in_stock} of these.`;
+  msg($('pMsg'), note.trim(), kind);
+
+  $('whenHint').textContent = s.basis === 'guess'
+    ? 'A rough guess - check the date printed on the package.'
+    : `Same as last time for this ${s.basis === 'name' ? 'food' : 'type'}. Check the date on the package.`;
+
+  clearPhoto();
+  $('guesses').hidden = true; $('guesses').replaceChildren();
+  if (!$('fName').value) $('fName').focus();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+$('fExp').oninput = () => {
+  lastEdited = 'date';
+  $('fDays').value = $('fExp').value ? Math.max(0, dayDiff(today(), $('fExp').value)) : '';
+};
+$('fDays').oninput = () => {
+  lastEdited = 'days';
+  $('fExp').value = $('fDays').value !== '' ? addDays(today(), +$('fDays').value) : '';
+};
+/* ---------- photos: helpers ---------- */
+const LABELS = { expiry: 'Expiry date', made: 'Made / packed on (not the expiry)', '': 'Date' };
+const storeGet = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+const storeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
+
+// Decode a photo from the camera (this also handles iPhone HEIC photos and their rotation)
+function loadPhoto(file) {
+  return new Promise((ok, bad) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => ok({ img, url });
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('That photo couldn\'t be opened')); };
+    img.src = url;
+  });
+}
+
+// Part of a photo (fractions 0..1; the whole photo by default) as a JPEG. Big photos are shrunk to maxSide;
+// a small selected part is enlarged up to minSide so the reader sees the characters bigger.
+function toJpeg(img, part = { x: 0, y: 0, w: 1, h: 1 }, maxSide = 1600, minSide = 0) {
+  const sw = img.naturalWidth * part.w, sh = img.naturalHeight * part.h;
+  const k = Math.min(maxSide / Math.max(sw, sh), Math.max(1, minSide / Math.max(sw, sh)));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(sw * k)); cv.height = Math.max(1, Math.round(sh * k));
+  cv.getContext('2d').drawImage(img, img.naturalWidth * part.x, img.naturalHeight * part.y, sw, sh, 0, 0, cv.width, cv.height);
+  return new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
+}
+
+async function postPhoto(path, blob) {
+  const fd = new FormData();
+  fd.append('file', blob, 'photo.jpg');
+  const r = await fetch('/api' + path, { method: 'POST', body: fd });
+  if (r.status === 401) { signIn(); throw new Error('Sign in first'); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `Error ${r.status}`);
+  return body;
+}
+
+/* ---------- what is this food? (no barcode) ---------- */
+$('recogBtn').onclick = () => $('recogInput').click();
+$('recogInput').onchange = async () => {
+  const file = $('recogInput').files[0];
+  $('recogInput').value = '';
+  if (!file) return;
+  stopCamera();
+  msg($('recogMsg'), 'Looking at the photo...', 'ok');
+  $('recogBtn').disabled = true;
+  try {
+    const { img, url } = await loadPhoto(file);
+    URL.revokeObjectURL(url);
+    const { matches } = await postPhoto('/food/recognize', await toJpeg(img, undefined, 1024));
+    msg($('recogMsg'), '');
+    showItem(null);
+    showGuesses(matches || []);
+  } catch (e) {
+    msg($('recogMsg'), 'Couldn\'t look at the photo: ' + e.message, 'bad');
+  } finally {
+    $('recogBtn').disabled = false;
+  }
+};
+
+function applyGuess(m, chip) {
+  $('fName').value = m.name;
+  if (![...$('fType').options].some(o => o.value === m.category)) $('fType').append(new Option(m.category, m.category));
+  $('fType').value = m.category;
+  const s = m.suggest || {};
+  if (s.place) $('fPlace').value = s.place;
+  $('fOpen').value = s.open_days || '';
+  setWhen(s.shelf_days);
+  $('whenHint').textContent = s.basis === 'guess' ? 'A rough guess for this type - adjust if you know better.'
+    : `Same as last time for this ${s.basis === 'name' ? 'food' : 'type'}.`;
+  for (const b of $('guesses').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === chip));
+}
+
+function showGuesses(matches) {
+  const box = $('guesses');
+  box.replaceChildren();
+  box.hidden = !matches.length;
+  if (!matches.length) return;
+  const q = document.createElement('div'); q.className = 'q';
+  q.textContent = matches[0].score >= 0.5 ? 'Looks like:' : 'Not sure - is it one of these? (or type the name)';
+  box.append(q);
+  for (const m of matches) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+    b.textContent = `${m.name} ${Math.round(m.score * 100)}%`;
+    b.onclick = () => applyGuess(m, b);
+    box.append(b);
+  }
+  applyGuess(matches[0], box.querySelector('button'));
+  msg($('pMsg'), 'Picked from the photo. Check the name and how long it lasts.', 'ok');
+}
+
+/* ---------- read the expiry date off a photo (the server does the reading, on this laptop) ---------- */
+let datePhoto = null;      // { img, url } of the original photo, full resolution
+let cleanedUrl = '';       // the cleaned-up version from the server (easier to read for people too)
+let showingClean = true;
+let selPart = null;        // the box dragged around the date, as fractions of the photo
+
+function clearDateResults() {
+  msg($('dateMsg'), '');
+  $('dateChoices').replaceChildren();
+  $('ocrText').hidden = true;
+}
+
+function clearPhoto() {
+  clearDateResults();
+  if (datePhoto) URL.revokeObjectURL(datePhoto.url);
+  datePhoto = null; cleanedUrl = ''; selPart = null;
+  $('photoPanel').hidden = true; $('sel').hidden = true; $('picRead').disabled = true;
+}
+
+function pickDate(c, chip) {
+  $('fExp').value = c.date;
+  $('fExp').oninput();               // keeps "Lasts (days)" in step and marks the date as the one to use
+  for (const b of $('dateChoices').children) b.setAttribute('aria-pressed', String(b === chip));
+}
+
+function fmtCandidate(c) {
+  const d = new Date(c.date + 'T12:00:00');
+  return c.precision === 'month'
+    ? 'End of ' + d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function showDates(body, fromPart) {
+  clearDateResults();
+  const found = body.dates || [];
+  if (body.lines && body.lines.length) {
+    $('ocrText').querySelector('pre').textContent = body.lines.join('\n');
+    $('ocrText').hidden = false;
+  }
+  if (!found.length) {
+    msg($('dateMsg'), fromPart
+      ? 'Still no date in that part. If you can make it out in the picture below, type it in yourself.'
+      : 'No date found. Drag a box around the date in the picture below to read it up close, or read it yourself and set it above.', 'warn');
+    return;
+  }
+  for (const c of found) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.setAttribute('aria-pressed', 'false');
+    const t = document.createElement('b'); t.textContent = fmtCandidate(c);
+    const sub = document.createElement('span');
+    sub.textContent = LABELS[c.label] + ' · "' + c.text + '"' + (c.order ? (c.order === 'DMY' ? ' · read as day/month' : ' · read as month/day') : '');
+    b.append(t, sub);
+    b.onclick = () => { pickDate(c, b); if (c.order) storeSet('scan.order', c.order); };   // learn which way round dates are written
+    $('dateChoices').append(b);
+  }
+  if (found[0].label !== 'made') pickDate(found[0], $('dateChoices').firstChild);
+  msg($('dateMsg'), (found.length > 1 ? 'Filled in the most likely date - tap another if it\'s wrong.' : 'Filled in the date.') +
+    ' Check it against the package.', 'ok');
+}
+
+async function readDate(part) {
+  $('photoBtn').disabled = $('picRead').disabled = true;
+  msg($('dateMsg'), part ? 'Reading the selected part...' : 'Reading the date...', 'ok');
+  try {
+    const blob = part ? await toJpeg(datePhoto.img, part, 1600, 1200) : await toJpeg(datePhoto.img);
+    const body = await postPhoto('/food/read-date?order=' + (storeGet('scan.order') || 'MDY'), blob);
+    if (!part && body.cleaned) { cleanedUrl = body.cleaned; showPic(true); }
+    showDates(body, !!part);
+  } catch (e) {
+    msg($('dateMsg'), 'Couldn\'t read the photo: ' + e.message, 'bad');
+  } finally {
+    $('photoBtn').disabled = false;
+    $('picRead').disabled = !selPart;
+  }
+}
+
+function showPic(clean) {
+  showingClean = clean && !!cleanedUrl;
+  $('picImg').src = showingClean ? cleanedUrl : datePhoto.url;
+  $('picToggle').textContent = showingClean ? 'Show original' : 'Show cleaned-up';
+  $('picToggle').hidden = !cleanedUrl;
+  $('photoPanel').hidden = false;
+}
+
+$('photoBtn').onclick = () => $('photoInput').click();
+$('photoInput').onchange = async () => {
+  const file = $('photoInput').files[0];
+  $('photoInput').value = '';
+  if (!file) return;
+  clearPhoto();
+  try { datePhoto = await loadPhoto(file); } catch (e) { msg($('dateMsg'), e.message, 'bad'); return; }
+  showPic(false);
+  readDate(null);
+};
+$('picToggle').onclick = () => showPic(!showingClean);
+$('picRead').onclick = () => selPart && readDate(selPart);
+$('picZoom').onclick = () => { $('zoomImg').src = $('picImg').src; $('zoom').hidden = false; };
+$('zoomClose').onclick = () => { $('zoom').hidden = true; };
+
+// Drag a box over the picture. Positions are kept as fractions of the photo itself (the picture is letterboxed).
+(() => {
+  let start = null;
+  const box = $('picBox'), sel = $('sel');
+  function photoRect() {   // where the photo actually sits inside the <img> box (object-fit: contain)
+    const r = $('picImg').getBoundingClientRect(), iw = $('picImg').naturalWidth, ih = $('picImg').naturalHeight;
+    const k = Math.min(r.width / iw, r.height / ih), w = iw * k, h = ih * k;
+    return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+  }
+  const frac = (e, pr) => ({ x: Math.min(1, Math.max(0, (e.clientX - pr.left) / pr.width)),
+                             y: Math.min(1, Math.max(0, (e.clientY - pr.top) / pr.height)) });
+  function draw(a, b, pr) {
+    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
+    const br = box.getBoundingClientRect();
+    Object.assign(sel.style, { left: (pr.left - br.left + x * pr.width) + 'px', top: (pr.top - br.top + y * pr.height) + 'px',
+                               width: (w * pr.width) + 'px', height: (h * pr.height) + 'px' });
+    sel.hidden = false;
+    return { x, y, w, h };
+  }
+  box.addEventListener('pointerdown', e => {
+    if (!datePhoto) return;
+    box.setPointerCapture(e.pointerId);
+    const pr = photoRect();
+    start = { p: frac(e, pr), pr };
+    selPart = null; sel.hidden = true; $('picRead').disabled = true;
+  });
+  box.addEventListener('pointermove', e => { if (start) draw(start.p, frac(e, start.pr), start.pr); });
+  box.addEventListener('pointerup', e => {
+    if (!start) return;
+    const part = draw(start.p, frac(e, start.pr), start.pr);
+    const big = part.w * start.pr.width > 16 && part.h * start.pr.height > 10;
+    selPart = big ? part : null;
+    sel.hidden = !big;
+    $('picRead').disabled = !big;
+    start = null;
+  });
+  box.addEventListener('pointercancel', () => { start = null; });
+})();
+
+$('fFor').onchange = () => { try { localStorage.setItem('scan.for', $('fFor').value); } catch (_) {} };
+
+function backToScan(restartCamera) {
+  current = null;
+  $('itemCard').hidden = true;
+  $('scanCard').hidden = false;
+  $('code').value = '';
+  msg($('pMsg'), '');
+  clearPhoto();
+  if (restartCamera) startCamera();
+}
+$('cancelBtn').onclick = () => backToScan(scanner != null);
+
+$('foodForm').onsubmit = async e => {
+  e.preventDefault();
+  const body = {
+    name: $('fName').value.trim(),
+    category: $('fType').value,
+    place: $('fPlace').value,
+    bought_on: today(),
+    open_days: $('fOpen').value ? +$('fOpen').value : null,
+    member_id: $('fFor').value ? +$('fFor').value : null,
+    barcode: current ? current.code : null,
+  };
+  if (lastEdited === 'date' && $('fExp').value) body.expires_on = $('fExp').value;
+  else if ($('fDays').value !== '') body.shelf_days = +$('fDays').value;
+  else if ($('fExp').value) body.expires_on = $('fExp').value;
+  const btn = e.submitter; if (btn) btn.disabled = true;
+  try {
+    const res = await api('/food', { method: 'POST', body: JSON.stringify(body) });
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.textContent = body.name;
+    if (res.ticked && res.ticked.length) {
+      const t = document.createElement('span'); t.className = 'tick'; t.textContent = ' \u2713 ticked off the list'; n.append(t);
+      loadShop();
+    }
+    const d = document.createElement('span'); d.className = 'd';
+    d.textContent = body.expires_on ? 'until ' + body.expires_on : `${body.shelf_days} days`;
+    li.append(n, d);
+    $('recent').prepend(li);
+    $('recentCard').hidden = false;
+    backToScan(scanner != null);
+  } catch (err) {
+    msg($('pMsg'), err.message, 'bad');
+  }
+  if (btn) btn.disabled = false;
+};
+
+// Desktop with a USB/Bluetooth barcode scanner: be ready to receive the digits straight away
+if (!matchMedia('(pointer: coarse)').matches) $('code').focus();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# A systemd *user* service for Datekeeper. It expects the project in ~/datekeeper;
+# if you cloned it somewhere else, change both paths below (%h means your home folder).
+# Install: see docs/setup.md#systemd-linux
+
+[Unit]
+Description=Datekeeper (self-hosted)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/datekeeper
+ExecStart=%h/datekeeper/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
