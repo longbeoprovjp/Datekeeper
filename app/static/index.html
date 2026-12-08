@@ -758,9 +758,9 @@ if (location.search.includes('debug=1')) {
     <textarea id="evDesc" maxlength="2000" placeholder="Optional"></textarea>
     <label id="evPriorityLabel">Priority</label>
     <div class="seg" role="radiogroup" aria-labelledby="evPriorityLabel">
-      <label title="A chore that comes round anyway: shown quieter, and last on the home dashboard"><input type="radio" name="evPriority" value="low"><span>Routine</span></label>
-      <label><input type="radio" name="evPriority" value="normal" checked><span>Normal</span></label>
-      <label title="Shown with a red mark, and first on the home dashboard"><input type="radio" name="evPriority" value="high"><span>Urgent</span></label>
+      <label title="Work, school, a chore that comes round anyway: shown quieter, can repeat on set days, never on the home dashboard"><input type="radio" name="evPriority" value="low"><span>Routine</span></label>
+      <label title="Shown as usual; not on the home dashboard's Coming up"><input type="radio" name="evPriority" value="normal" checked><span>Normal</span></label>
+      <label title="Shown with a red mark, and on the home dashboard's Coming up"><input type="radio" name="evPriority" value="high"><span>Urgent</span></label>
     </div>
     <label for="evTag">Tag (optional)</label>
     <input id="evTag" maxlength="40" list="tagList" placeholder="e.g. School, Groceries, Health" autocomplete="off">
@@ -779,9 +779,19 @@ if (location.search.includes('debug=1')) {
         <select id="evRepeat">
           <option value="">Doesn't repeat</option><option value="daily">Every day</option><option value="weekly">Every week</option>
           <option value="monthly">Every month</option><option value="yearly">Every year</option>
+          <option value="days" id="evRepeatDaysOpt" hidden disabled>On set days of the week</option>
         </select>
       </div>
       <div id="evUntilRow" hidden><label for="evUntil">Until (optional)</label><input id="evUntil" type="date"></div>
+    </div>
+    <div id="evDaysRow" hidden>
+      <label id="evDaysLabel">On these days</label>
+      <div class="seg" id="evDays" role="group" aria-labelledby="evDaysLabel">
+        <label><input type="checkbox" value="0"><span>Mon</span></label><label><input type="checkbox" value="1"><span>Tue</span></label>
+        <label><input type="checkbox" value="2"><span>Wed</span></label><label><input type="checkbox" value="3"><span>Thu</span></label>
+        <label><input type="checkbox" value="4"><span>Fri</span></label><label><input type="checkbox" value="5"><span>Sat</span></label>
+        <label><input type="checkbox" value="6"><span>Sun</span></label>
+      </div>
     </div>
     <label for="evRemind">Reminder</label>
     <select id="evRemind"></select>
@@ -1359,7 +1369,14 @@ let selecting = false;          // "Select" mode: tapping your events ticks them
 const selected = new Map();     // localId -> { title, repeat }
 const q = new URLSearchParams(location.search);  // optional ?date=2025-03-01&view=timeGridWeek
 let sideListsTimer = null, sideListsSeq = 0;   // the side window's lists (loadSideLists, further down)
-const calHeight = view => view.startsWith('timeGrid') ? Math.max(520, window.innerHeight - 130) : 'auto';
+// the hourly grid and the week fill the window down to the bottom; month and list are as tall as they need
+const calHeight = view => view.startsWith('timeGrid') || view === 'dayGridWeek' ? Math.max(520, window.innerHeight - 130) : 'auto';
+function fitCalHeight(view) {
+  const want = calHeight(view);
+  if (cal.getOption('height') !== want) cal.setOption('height', want);
+}
+let fitTimer = null;
+window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitCalHeight(cal.view.type), 150); });
 const cal = new FullCalendar.Calendar($('cal'), {
   initialView: q.get('view') || (window.innerWidth < 800 ? 'listWeek' : 'dayGridMonth'),
   initialDate: q.get('date') || undefined,
@@ -1397,10 +1414,10 @@ const cal = new FullCalendar.Calendar($('cal'), {
     }
   },
   viewDidMount: v => {
-    const want = calHeight(v.view.type);
-    if (cal.getOption('height') !== want) cal.setOption('height', want);
+    fitCalHeight(v.view.type);
     cal.refetchEvents();  // events are shaped differently per view (see below)
   },
+  datesSet: v => fitCalHeight(v.view.type),   // Month and Week share one grid, so viewDidMount doesn't run between them
   // the hourly grid gets its own scroll area that opens at 7am, instead of a page that starts at midnight
   height: calHeight(q.get('view') || (window.innerWidth < 800 ? 'listWeek' : 'dayGridMonth')),
   scrollTime: '07:00:00',
@@ -1545,8 +1562,10 @@ function whenText(e) {
 }
 
 const REPEAT_WORD = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' };
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function repeatText(p) {
-  let t = `Repeats every ${REPEAT_WORD[p.repeat]}`;
+  let t = p.repeatDays && p.repeatDays.length ? `Repeats every ${p.repeatDays.map(x => DAY_NAMES[x]).join(', ')}`
+    : `Repeats every ${REPEAT_WORD[p.repeat]}`;
   if (p.repeatUntil) t += ` until ${parseDT(p.repeatUntil).toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
   return t;
 }
@@ -1710,13 +1729,30 @@ function syncAllDay() {
   fillRemind(all, $('evRemind').value);
 }
 $('evAllDay').onchange = syncAllDay;
-$('evRepeat').onchange = () => { $('evUntilRow').hidden = !$('evRepeat').value; if (!$('evRepeat').value) $('evUntil').value = ''; };
+const dayBoxes = () => [...document.querySelectorAll('#evDays input')];
+$('evRepeat').onchange = () => {
+  const v = $('evRepeat').value;
+  $('evUntilRow').hidden = !v; if (!v) $('evUntil').value = '';
+  $('evDaysRow').hidden = v !== 'days';
+  if (v === 'days' && !dayBoxes().some(b => b.checked) && $('evStart').value) {   // start with the start's own weekday
+    const wd = (new Date($('evStart').value.slice(0, 10) + 'T12:00').getDay() + 6) % 7;
+    dayBoxes()[wd].checked = true;
+  }
+};
+/* "On set days of the week" is for routine events (work, school) only */
+function syncRoutine() {
+  const routine = document.querySelector('input[name=evPriority]:checked').value === 'low';
+  $('evRepeatDaysOpt').hidden = $('evRepeatDaysOpt').disabled = !routine;
+  if (!routine && $('evRepeat').value === 'days') { $('evRepeat').value = 'weekly'; $('evRepeat').onchange(); }
+}
+for (const r of document.querySelectorAll('input[name=evPriority]')) r.addEventListener('change', syncRoutine);
 
 function resetEventForm() {
   editingId = null; editingEvent = null;
   $('evForm').reset(); $('feedForm').reset();
   fillRemind(false, '');
-  $('evUntilRow').hidden = true;
+  $('evUntilRow').hidden = true; $('evDaysRow').hidden = true;
+  syncRoutine();
   syncAllDay();
   const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
   $('evStart').value = toLocalInput(d);
@@ -1742,7 +1778,9 @@ function startEdit(e) {
   syncAllDay();
   $('evStart').value = e.allDay ? e.start.slice(0, 10) : e.start;
   $('evEnd').value = !e.allDay && e.end ? e.end : '';
-  $('evRepeat').value = p.repeat || ''; $('evRepeat').onchange();
+  syncRoutine();
+  for (const b of dayBoxes()) b.checked = (p.repeatDays || []).includes(Number(b.value));
+  $('evRepeat').value = p.repeatDays && p.repeatDays.length ? 'days' : (p.repeat || ''); $('evRepeat').onchange();
   $('evUntil').value = p.repeatUntil || '';
   fillRemind(e.allDay, p.remind == null ? '' : p.remind);
   editingId = p.localId; editingEvent = p;
@@ -1753,11 +1791,15 @@ function startEdit(e) {
 
 $('evForm').onsubmit = async e => {
   e.preventDefault();
+  const onDays = $('evRepeat').value === 'days';
+  const days = onDays ? dayBoxes().filter(b => b.checked).map(b => Number(b.value)) : null;
+  if (onDays && !days.length) { $('evMsg').textContent = 'Pick at least one day of the week.'; return; }
   const body = {
     title: $('evTitle').value, description: $('evDesc').value, start: $('evStart').value, end: $('evEnd').value || null,
     all_day: $('evAllDay').checked, tag: $('evTag').value.trim() || null,
     member_id: $('evMember').value ? Number($('evMember').value) : null,
-    repeat: $('evRepeat').value || null, repeat_until: ($('evRepeat').value && $('evUntil').value) || null,
+    repeat: onDays ? 'weekly' : ($('evRepeat').value || null), repeat_until: ($('evRepeat').value && $('evUntil').value) || null,
+    repeat_days: days,
     remind: $('evRemind').value === '' ? null : Number($('evRemind').value),
     priority: document.querySelector('input[name=evPriority]:checked').value,
   };

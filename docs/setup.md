@@ -117,6 +117,11 @@ docker compose ps                    # STATUS should say "healthy"
 
 Open `http://localhost:8001`.
 
+**Without building it yourself.** Each release publishes a ready image (amd64 and arm64) to
+`ghcr.io/longbeoprovjp/datekeeper`. In `docker-compose.yml`, replace `build: .` and `image: datekeeper` with
+`image: ghcr.io/longbeoprovjp/datekeeper:latest` (or a version such as `:1.0`), then `docker compose pull && docker
+compose up -d`. The published image includes date reading.
+
 - **Timezone and port:** change them with `TZ=Europe/London PORT=8000 docker compose up -d`. The default
   timezone is `America/Chicago`.
 - **Optional extras:** the image includes date reading. To leave it out (saves ~200 MB), build with

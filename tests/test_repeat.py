@@ -194,3 +194,47 @@ def test_export_link_key_is_secret_and_can_be_reset(client):
     path = client.get("/api/export/link").json()["path"]
     assert "key=" in path and path.split("key=")[1] not in client.get("/api/settings").text
     assert client.post("/api/export/link/reset").json()["path"] != path
+
+
+# ---------- routine on set days of the week ----------
+
+def _monday(weeks_ahead=1):
+    t = date.today()
+    return t - timedelta(days=t.weekday()) + timedelta(weeks=weeks_ahead)
+
+
+def test_a_routine_can_repeat_on_set_weekdays(client):
+    mon = _monday()
+    sun = mon - timedelta(days=1)   # starts on a day it doesn't happen on: the first time is the Monday
+    r = client.post("/api/local-events", json={
+        "title": "Work", "start": f"{sun}T09:00", "end": f"{sun}T17:00", "repeat": "weekly",
+        "repeat_days": [4, 0, 2, 2], "priority": "low", "repeat_until": (mon + timedelta(days=11)).isoformat()})
+    assert r.status_code == 200, r.text
+    evs = between(client, sun.isoformat(), (mon + timedelta(days=20)).isoformat())
+    want = [mon + timedelta(days=n) for n in (0, 2, 4, 7, 9, 11)]
+    assert [e["start"] for e in evs] == [f"{x}T09:00" for x in want]
+    assert evs[0]["end"] == f"{mon}T17:00"
+    assert evs[0]["extendedProps"]["repeatDays"] == [0, 2, 4]
+
+
+def test_set_weekdays_are_for_weekly_routines_only(client):
+    base = {"title": "School", "start": f"{d(1)}T08:00", "repeat": "weekly", "repeat_days": [0, 1]}
+    assert client.post("/api/local-events", json={**base, "priority": "normal"}).status_code == 400
+    assert client.post("/api/local-events", json={**base, "priority": "low", "repeat": "daily"}).status_code == 400
+    assert client.post("/api/local-events", json={**base, "priority": "low", "repeat_days": [7]}).status_code == 400
+    eid = client.post("/api/local-events", json={**base, "priority": "low"}).json()["id"]
+    # saved without days again: back to plain weekly
+    r = client.put(f"/api/local-events/{eid}", json={**base, "priority": "low", "repeat_days": None})
+    assert r.status_code == 200, r.text
+    assert between(client, d(0), d(9))[0]["extendedProps"]["repeatDays"] == []
+
+
+def test_export_has_the_weekdays_and_starts_on_one(client):
+    mon = _monday()
+    sun = mon - timedelta(days=1)
+    client.post("/api/local-events", json={"title": "Work", "start": f"{sun}T09:00", "repeat": "weekly",
+                                           "repeat_days": [0, 3], "priority": "low"})
+    cal = icalendar.Calendar.from_ical(client.get("/api/export/events.ics").content)
+    ev = next(c for c in cal.walk("VEVENT"))
+    assert ev["rrule"]["BYDAY"] == ["MO", "TH"]
+    assert ev.decoded("dtstart").date() == mon

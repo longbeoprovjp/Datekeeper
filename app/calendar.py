@@ -12,7 +12,7 @@ import recurring_ical_events
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
-from app.events import ALL_DAY_REMIND_AT, _local_event, _naive, _occurrences, _skips
+from app.events import ALL_DAY_REMIND_AT, _local_event, _naive, _occurrences, _repeat_days, _skips
 from app.feeds import _canvas_events
 from app.food import _food_pct, _food_view
 from app.members import _visible
@@ -70,15 +70,23 @@ def export_ics(member: Optional[int] = None, download: bool = False, key: str = 
         if r["priority"] in PRIORITY_ICS:
             ev.add("priority", PRIORITY_ICS[r["priority"]])
         first = _naive(r["start"])
+        end = _naive(r["end"]) if r["end"] else None
+        days = _repeat_days(r) if r["repeat"] else []
+        if days and first.weekday() not in days:
+            # other calendars count DTSTART as a time even off the chosen days: start on the first chosen day
+            shift = timedelta(days=min((x - first.weekday()) % 7 for x in days))
+            first, end = first + shift, (end + shift if end else None)
         if r["all_day"]:
             ev.add("dtstart", first.date())
             ev.add("dtend", first.date() + timedelta(days=1))
         else:
             ev.add("dtstart", first)   # "floating" local time, like the app itself
-            if r["end"]:
-                ev.add("dtend", _naive(r["end"]))
+            if end:
+                ev.add("dtend", end)
         if r["repeat"]:
             rule = {"freq": r["repeat"].upper()}
+            if days:
+                rule["byday"] = [("MO", "TU", "WE", "TH", "FR", "SA", "SU")[x] for x in days]
             if r["repeat_until"]:
                 last = date.fromisoformat(r["repeat_until"])
                 rule["until"] = last if r["all_day"] else datetime.combine(last, dtime(23, 59, 59))
@@ -291,13 +299,10 @@ def _week(today):
     return out
 
 
-PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
-
-
 @router.get("/api/dashboard")
 def dashboard_summary(events_n: int = 3, food_n: int = 3, days: int = 60):
-    """What the home dashboard shows: the next few events from now (urgent ones first, routine ones last) and the
-    food closest to expiring."""
+    """What the home dashboard shows: the next few urgent events from now and the food closest to expiring.
+    Normal and routine events stay off Coming up (the week strip still has every event)."""
     events_n, food_n, days = max(0, min(events_n, 20)), max(0, min(food_n, 20)), max(1, min(days, 366))
     now = datetime.now().replace(microsecond=0)
     today = now.date()
@@ -318,18 +323,19 @@ def dashboard_summary(events_n: int = 3, food_n: int = 3, days: int = 60):
             continue
         props = ev.get("extendedProps") or {}
         priority = props.get("priority") or "normal"
+        if priority != "high":
+            continue
         upcoming.append({"title": ev["title"], "start": ev["start"], "allDay": bool(ev.get("allDay")),
                          "source": props.get("source"), "color": ev.get("color"), "priority": priority,
-                         "rank": PRIORITY_RANK.get(priority, 1), "sort": st})
-    # urgent events first, then normal ones by date; routine ones (a weekly chore) only fill the spots that are left
-    upcoming.sort(key=lambda e: (e["rank"], e["sort"], e["title"].casefold()))
+                         "sort": st})
+    upcoming.sort(key=lambda e: (e["sort"], e["title"].casefold()))
     seen, next_events = set(), []
     for e in upcoming:
         k = (e["title"], e["start"])
         if k in seen:
             continue
         seen.add(k)
-        e.pop("sort"), e.pop("rank")
+        e.pop("sort")
         next_events.append(e)
         if len(next_events) >= events_n:
             break

@@ -23,11 +23,11 @@ def add_food(client, name, days):
 def test_next_events_from_now_and_food_closest_to_expiring(client):
     past = (datetime.now() - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
     add_event(client, "Already over", past)
-    add_event(client, "Dentist", f"{d(3)}T14:30")
-    add_event(client, "Trash day", d(1), all_day=True)
-    add_event(client, "Far away", f"{d(200)}T10:00")
-    add_event(client, "Piano", f"{d(5)}T16:00")
-    add_event(client, "Later", f"{d(9)}T16:00")
+    add_event(client, "Dentist", f"{d(3)}T14:30", priority="high")
+    add_event(client, "Trash day", d(1), all_day=True, priority="high")
+    add_event(client, "Far away", f"{d(200)}T10:00", priority="high")
+    add_event(client, "Piano", f"{d(5)}T16:00", priority="high")
+    add_event(client, "Later", f"{d(9)}T16:00", priority="high")
     for name, days in [("Milk", 4), ("Rice", 300), ("Spinach", 1), ("Eggs", 14), ("Yogurt", 2)]:
         add_food(client, name, days)
     r = client.get("/api/dashboard").json()
@@ -39,7 +39,7 @@ def test_next_events_from_now_and_food_closest_to_expiring(client):
 
 
 def test_all_day_event_today_still_counts(client):
-    add_event(client, "Birthday", d(0), all_day=True)
+    add_event(client, "Birthday", d(0), all_day=True, priority="high")
     assert [e["title"] for e in client.get("/api/dashboard").json()["events"]] == ["Birthday"]
 
 
@@ -88,17 +88,14 @@ def test_week_has_seven_days_from_monday_with_event_dots(client, add_source):
     assert week[5]["events"][0]["title"] == "Trip" and week[5]["events"][0]["color"] == "#aa3300"
 
 
-def test_urgent_first_and_routine_only_fills_spare_spots(client):
+def test_coming_up_is_urgent_events_only(client):
     add_event(client, "Plug in the backup drive", d(1), all_day=True, repeat="weekly", priority="low")
     add_event(client, "Dentist", f"{d(3)}T14:30")
     add_event(client, "Rent due", f"{d(10)}T09:00", priority="high")
+    add_event(client, "Car tax", f"{d(4)}T09:00", priority="high")
     add_event(client, "Piano", f"{d(5)}T16:00", priority="normal")
-    r = client.get("/api/dashboard").json()
-    assert [(e["title"], e["priority"]) for e in r["events"]] == [
-        ("Rent due", "high"), ("Dentist", "normal"), ("Piano", "normal")]
-    # with room to spare the routine one comes back, last
-    titles = [e["title"] for e in client.get("/api/dashboard?events_n=4").json()["events"]]
-    assert titles == ["Rent due", "Dentist", "Piano", "Plug in the backup drive"]
+    r = client.get("/api/dashboard?events_n=10").json()
+    assert [(e["title"], e["priority"]) for e in r["events"]] == [("Car tax", "high"), ("Rent due", "high")]
 
 
 def test_week_events_carry_their_priority(client):

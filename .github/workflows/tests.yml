@@ -2,7 +2,9 @@ name: Tests
 
 on:
   push:
+    branches: ["**"]   # tags run these through release.yml instead
   pull_request:
+  workflow_call:      # release.yml runs the tests before publishing
 
 permissions:
   contents: read

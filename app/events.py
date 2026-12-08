@@ -32,6 +32,7 @@ class LocalEventIn(BaseModel):
     repeat_until: Optional[str] = None  # YYYY-MM-DD, the last day it can happen on
     remind: Optional[int] = None        # minutes before (all-day events: before 09:00 on the day)
     priority: Optional[str] = None      # "low" (routine), "normal" or "high" (urgent)
+    repeat_days: Optional[list[int]] = None  # routine only, with weekly: the weekdays it happens on (0 = Monday)
 
 
 REPEATS = {"daily": rrule.DAILY, "weekly": rrule.WEEKLY, "monthly": rrule.MONTHLY, "yearly": rrule.YEARLY}
@@ -68,7 +69,15 @@ def _check_local(ev: LocalEventIn):
     priority = None if ev.priority in (None, "", "normal") else ev.priority
     if priority not in (None, "low", "high"):
         raise HTTPException(400, "Priority must be low, normal or high")
-    return {"priority": priority, "title": title, "description": ev.description, "start": start, "end": end, "all_day": int(ev.all_day),
+    days = sorted(set(ev.repeat_days or []))
+    if days:
+        if repeat != "weekly":
+            raise HTTPException(400, "Days of the week go with a weekly repeat")
+        if priority != "low":
+            raise HTTPException(400, "Days of the week are for routine events")
+        if any(not 0 <= x <= 6 for x in days):
+            raise HTTPException(400, "Days of the week are 0 (Monday) to 6 (Sunday)")
+    return {"repeat_days": ",".join(map(str, days)) or None, "priority": priority, "title": title, "description": ev.description, "start": start, "end": end, "all_day": int(ev.all_day),
             "tag": clean_tag(ev.tag), "repeat": repeat, "repeat_until": until, "remind": ev.remind}
 
 
@@ -84,6 +93,14 @@ def _skips(r):
         return set()
 
 
+def _repeat_days(r):
+    """The weekdays a weekly routine happens on (0 = Monday), or [] for the usual "same weekday as it started"."""
+    try:
+        return [int(x) for x in (r["repeat_days"] or "").split(",") if x != ""]
+    except (KeyError, IndexError, ValueError):
+        return []
+
+
 def _occurrences(r, lo, hi, limit=2000):
     """(start, end) of each time one of your events happens that overlaps lo..hi (naive local datetimes).
 
@@ -95,7 +112,7 @@ def _occurrences(r, lo, hi, limit=2000):
             yield first, first + length
         return
     until = datetime.combine(date.fromisoformat(r["repeat_until"]), dtime.max) if r["repeat_until"] else None
-    rule = rrule.rrule(REPEATS[r["repeat"]], dtstart=first, until=until)
+    rule = rrule.rrule(REPEATS[r["repeat"]], dtstart=first, until=until, byweekday=_repeat_days(r) or None)
     skip = _skips(r)
     for n, s in enumerate(rule.xafter(lo - length, inc=True)):
         if s > hi or n >= limit:
@@ -131,6 +148,7 @@ def _local_event(r, s, e):
             "localId": r["id"],
             "repeat": r["repeat"],
             "repeatUntil": r["repeat_until"],
+            "repeatDays": _repeat_days(r),
             "remind": r["remind"],
             "priority": r["priority"] or "normal",
             "occurrence": day,
@@ -141,10 +159,10 @@ def _local_event(r, s, e):
 
 def _insert_local(c, d, member, skip=None):
     cur = c.execute(
-        "INSERT INTO local_events (title,description,start,end,all_day,tag,member_id,repeat,repeat_until,skip,remind,priority) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO local_events (title,description,start,end,all_day,tag,member_id,repeat,repeat_until,skip,remind,priority,"
+        "repeat_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (d["title"], d["description"], d["start"], d["end"], d["all_day"], d["tag"], member, d["repeat"],
-         d["repeat_until"], json.dumps(sorted(skip)) if skip else None, d["remind"], d["priority"]),
+         d["repeat_until"], json.dumps(sorted(skip)) if skip else None, d["remind"], d["priority"], d["repeat_days"]),
     )
     return cur.lastrowid
 
@@ -196,7 +214,7 @@ def update_local_event(event_id: int, ev: LocalEventIn, scope: str = "all", occu
         if scope == "this":
             # take this one time out of the series, and save it on its own
             _add_skip(c, r, day)
-            d.update(repeat=None, repeat_until=None)
+            d.update(repeat=None, repeat_until=None, repeat_days=None)
             new_id = _insert_local(c, d, member)
             c.commit()
             return {"ok": True, "id": new_id}
@@ -225,9 +243,10 @@ def update_local_event(event_id: int, ev: LocalEventIn, scope: str = "all", occu
             skip = set()
         c.execute(
             "UPDATE local_events SET title=?,description=?,start=?,end=?,all_day=?,tag=?,member_id=?,repeat=?,"
-            "repeat_until=?,skip=?,remind=?,priority=? WHERE id=?",
+            "repeat_until=?,skip=?,remind=?,priority=?,repeat_days=? WHERE id=?",
             (d["title"], d["description"], d["start"], d["end"], d["all_day"], d["tag"], member, d["repeat"],
-             d["repeat_until"], json.dumps(sorted(skip)) if skip else None, d["remind"], d["priority"], event_id),
+             d["repeat_until"], json.dumps(sorted(skip)) if skip else None, d["remind"], d["priority"], d["repeat_days"],
+             event_id),
         )
         c.commit()
     return {"ok": True, "id": event_id}

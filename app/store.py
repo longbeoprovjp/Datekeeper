@@ -118,6 +118,7 @@ ADDED_COLUMNS = {
         ("skip", "TEXT"),            # JSON list of days a repeat was deleted or moved ("only this one")
         ("remind", "INTEGER"),       # minutes before it to remind you (NULL = no reminder)
         ("priority", "TEXT"),        # NULL (normal), 'low' (routine) or 'high' (urgent)
+        ("repeat_days", "TEXT"),     # weekly routine on set weekdays: "0,2,4" (0 = Monday); NULL = the start's weekday
     ],
 }
 

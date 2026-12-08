@@ -144,6 +144,33 @@ def test_an_urgent_event_gets_its_mark_and_can_be_made_routine(page):
     expect(rent).to_have_class(re.compile("prio-low"))
 
 
+def test_a_routine_can_repeat_on_set_days(page):
+    page.goto("/?view=dayGridMonth&date=2030-04-01")
+    no_alarm(page)
+    page.click("#openAdd")
+    expect(page.locator("#evRepeatDaysOpt")).to_be_disabled()   # not for normal events
+    page.fill("#evTitle", "School")
+    page.fill("#evStart", "2030-04-01T08:00")   # a Monday
+    page.click("text=Routine")
+    page.select_option("#evRepeat", "days")
+    expect(page.locator("#evDaysRow")).to_be_visible()
+    expect(page.locator("#evDays input[value='0']")).to_be_checked()   # the start's own day, to begin with
+    page.click("#evDays >> text=Wed")
+    page.fill("#evUntil", "2030-04-10")
+    page.click("#evSubmit")
+    school = page.locator(".fc-event", has_text="School")
+    expect(school).to_have_count(4)   # Mon 1, Wed 3, Mon 8, Wed 10
+    expect(page.locator(".fc-day[data-date='2030-04-03'] .fc-event")).to_have_count(1)
+    school.first.click()
+    expect(page.locator("#evdBody")).to_contain_text("Repeats every Mon, Wed")
+    page.locator("#evdActions button", has_text="Edit").click()
+    expect(page.locator("#evRepeat")).to_have_value("days")
+    page.click("text=Normal")   # no longer routine: back to a plain weekly repeat
+    expect(page.locator("#evRepeat")).to_have_value("weekly")
+    expect(page.locator("#evDaysRow")).to_be_hidden()
+    page.click("#evCancel")
+
+
 def test_editing_this_and_following(page):
     page.goto("/?view=dayGridMonth&date=2030-01-01")
     no_alarm(page)
