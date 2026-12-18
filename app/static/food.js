@@ -92,9 +92,10 @@ function foodRow(it) {
   const top = h('span', 'top'); top.append(h('span', 'nm', it.name));
   const bits = it.place && it.place !== it.category ? [it.category, it.place] : [it.category];   // not "Pantry · Pantry"
   if (it.member_id != null) bits.push(ownerName(it));
-  let sub = isLive(it) ? `${bits.join(' · ')} · ${fmtDay(it.effective_expires)}` : `${bits.join(' · ')} · ${leftText(it)}`;
-  if (isLive(it) && it.basis === 'opened') sub += ` · opened`;
-  main.append(top, h('span', 'sub', sub));
+  const sub = bits.join(' · ');
+  let when = isLive(it) ? `Expires ${fmtDay(it.effective_expires)}` : leftText(it);
+  if (isLive(it) && it.basis === 'opened') when += ` · opened`;
+  main.append(top, h('span', 'sub', sub), h('span', 'sub when', when));
   const [big, small] = leftBadge(it);
   const left = h('span', 'f-left'); left.append(h('b', null, big), h('small', null, small));
   left.title = isLive(it) ? leftText(it) + (it.basis === 'opened' ? ` (opened, use within ${it.open_days} days)` : '') : leftText(it);
