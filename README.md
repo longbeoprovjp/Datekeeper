@@ -118,7 +118,8 @@ the camera, the optional text-reading and recognition installs, and adding the p
 
 - **Barcodes** from the phone camera, typed in, or from a USB or Bluetooth barcode scanner.
 - **Expiry dates from a photo.** Reads "BEST BEFORE", "USE BY", "EXP", "BB", "HSD" and similar labels, and skips
-  "MFG", "PACKED" and "NSX" dates. Month-only dates count as the end of that month. Faded print gets a
+  "MFG", "PACKED" and "NSX" dates, including French, Spanish and German labels and month names. Month-only
+  dates count as the end of that month. Faded print gets a
   cleaned-up retry, and you can drag a box around the date to re-read just that part. If the machine can't read
   it, the cleaned-up picture helps you read it yourself.
 - **Food recognition** from a photo: it picks from about 170 common foods plus every name you've typed before.

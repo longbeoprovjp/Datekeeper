@@ -41,8 +41,11 @@ Tap **Read the date from a photo** and take a close-up of the printed date.
 2. **Finding the date.** [app/dates.py](../app/dates.py) picks out the dates and ranks them:
    - Dates next to **BEST BEFORE, USE BY, EXP, BB, BBE, HSD** and similar labels rank first.
    - Dates next to **MFG, PACKED, PROD, NSX** are marked "made on" and rank last.
+   - French, Spanish and German labels and month names work too: `À CONSOMMER AVANT 1 AOÛT 2027`,
+     `CAD 03 ENE 2028`, `MHD 20 MÄRZ 2027`, `HERGESTELLT` (made on).
    - Formats it understands: `2027-03-15`, `15/03/2027`, `03.15.27`, `15 MAR 2027`, `MAR 15 2027`, `15MAR27`,
-     `20270315`, and month-only dates like `12/2027` or `MAR 2027`, which count as the end of that month.
+     `2027 MAR 15`, `1ST MAR 2027`, `20270315`, and month-only dates like `12/2027` or `MAR 2027`, which count as
+     the end of that month.
    - Common mix-ups are fixed, such as the letter O read as a zero inside a number (`2O27`).
    - When `03/04/2027` could be read either way, both readings are offered. Whichever you tap is remembered on
      that phone and offered first next time.

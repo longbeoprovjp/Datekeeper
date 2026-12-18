@@ -13,16 +13,58 @@ MONTHS = {
     "JAN": 1, "JANUARY": 1, "FEB": 2, "FEBRUARY": 2, "MAR": 3, "MARCH": 3, "APR": 4, "APRIL": 4, "MAY": 5,
     "JUN": 6, "JUNE": 6, "JUL": 7, "JULY": 7, "AUG": 8, "AUGUST": 8, "SEP": 9, "SEPT": 9, "SEPTEMBER": 9,
     "OCT": 10, "OCTOBER": 10, "NOV": 11, "NOVEMBER": 11, "DEC": 12, "DECEMBER": 12,
+    # French month names / abbreviations
+    "JANV": 1, "JANVIER": 1,
+    "FEV": 2, "FÉV": 2, "FEVR": 2, "FÉVR": 2, "FEVRIER": 2, "FÉVRIER": 2,
+    "MARS": 3,
+    "AVR": 4, "AVRIL": 4,
+    "MAI": 5,
+    "JUIN": 6,
+    "JUIL": 7, "JUILLET": 7,
+    "AOUT": 8, "AOÛT": 8,
+    "SEPTEMBRE": 9,
+    "OCTOBRE": 10,
+    "NOVEMBRE": 11,
+    "DÉC": 12, "DECEMBRE": 12, "DÉCEMBRE": 12,
+    # Spanish month names / abbreviations
+    "ENE": 1, "ENERO": 1,
+    "FEBRERO": 2,
+    "MARZO": 3,
+    "ABR": 4, "ABRIL": 4,
+    "MAYO": 5,
+    "JUNIO": 6,
+    "JULIO": 7,
+    "AGO": 8, "AGOSTO": 8,
+    "SEPTIEMBRE": 9, "SETIEMBRE": 9,
+    "OCTUBRE": 10,
+    "NOVIEMBRE": 11,
+    "DIC": 12, "DICIEMBRE": 12,
+    # German month names / abbreviations
+    "JANUAR": 1,
+    "FEBRUAR": 2,
+    "MÄR": 3, "MÄRZ": 3, "MAERZ": 3, "MRZ": 3,
+    "JUNI": 6,
+    "JULI": 7,
+    "OKT": 10, "OKTOBER": 10,
+    "DEZ": 12, "DEZEMBER": 12,
 }
 MON = "(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + ")"
 
 EXPIRY_WORDS = re.compile(
     r"BEST\s*(?:BEFORE|BY|IF\s*USED\s*BY)|USE\s*(?:BY|BEFORE)|SELL\s*BY|ENJOY\s*BY|CONSUME\s*BY|FRESH\s*UNTIL|"
-    r"\bEXP(?:IRY|IRES|IRATION|\.)?\b|\bEX\b|\bBBE?\b|\bBBD\b|\bBB/|\bHSD\b|\bMHD\b|\bDLC\b|\bDLUO\b|\bCAD\b"
+    r"\bEXP(?:IRY|IRES|IRATION|\.)?\b|\bEX\b|\bBBE?\b|\bBBD\b|\bBB/|\bHSD\b|\bMHD\b|\bDLC\b|\bDLUO\b|\bCAD\b|"
+    r"(?:À|A)\s+CONSOMMER(?:\s+DE\s+(?:PRÉFÉRENCE|PREFERENCE))?\s+AVANT|"
+    r"CONSUMIR(?:\s+PREFERENTEMENTE)?\s+ANTES\s+DE|"
+    r"FECHA\s+DE\s+CADUCIDAD|\bCADUCA\b|"
+    r"MINDESTENS\s+HALTBAR\s+BIS|"
+    r"(?:ZU\s+)?VERBRAUCHEN\s+BIS"
 )
+
 MADE_WORDS = re.compile(
     r"\bMFG\b|\bMFD\b|MANUFACTURED|\bPROD(?:UCED|UCTION)?\b|\bPACKED\b|\bPKD\b|\bPACK(?:ED)?\s*ON\b|"
-    r"\bNSX\b|\bMADE\s*ON\b|\bDOM\b|\bFAB\b"
+    r"\bNSX\b|\bMADE\s*ON\b|\bDOM\b|\bFAB\b|"
+    r"\bFABRIQU[ÉE]\s+LE\b|"
+    r"\bFECHA\s+DE\s+FABRICACI[ÓO]N\b|\bELABORADO\b|\bENVASADO\b|\bHERGESTELLT\b|\bABGEF[ÜU]LLT\b"
 )
 
 # OCR often reads digits as look-alike letters inside numbers ("2O27", "l2/03")
@@ -48,7 +90,8 @@ def _fix_token(tok):
 
 def _clean(line):
     line = line.upper().replace("，", ",").replace("：", ":")
-    return " ".join(_fix_token(t) for t in line.split())
+    line = " ".join(_fix_token(t) for t in line.split())
+    return re.sub(r"(?<!\d)(\d{1,2})(?:ST|ND|RD|TH)\b", r"\1", line)
 
 
 def _year(y):
@@ -77,6 +120,9 @@ PATTERNS = [
     # 2027-03-12, 2027.3.12, 2027/03/12
     (re.compile(rf"(?<!\d)(20\d\d)({_SEP}{{1,2}})(\d{{1,2}})\2(\d{{1,2}})(?!\d)"),
      lambda m: [(_ymd(m[1], m[3], m[4]), "day", None)]),
+    # 2027 MAR 15, 2027MAR15, 2027-MAR-15
+    (re.compile(rf"(?<!\d)(20\d\d){_SEP}*({MON})(?![A-Z])\.?{_SEP}*(\d{{1,2}})(?!\d)"),
+     lambda m: [(_ymd(m[1], MONTHS[m[2]], m[3]), "day", None)]),
     # 12 MAR 2027, 12MAR27, 12-MAR-2027
     (re.compile(rf"(?<!\d)(\d{{1,2}}){_SEP}*({MON})(?![A-Z])\.?,?{_SEP}*(\d{{4}}|\d{{2}})(?!\d)"),
      lambda m: [(_ymd(m[3], MONTHS[m[2]], m[1]), "day", None)]),

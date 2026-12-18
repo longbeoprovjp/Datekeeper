@@ -34,6 +34,18 @@ def top(lines, order="MDY"):
         (["EXP 01/10/2027 MFG 01/10/2026"], ("2027-01-10", "expiry")),
         (["PRICE $4.25", "28/02/2027"], ("2027-02-28", "")),                  # a price isn't a date
         (["PACKED 03/11/2026", "05/12/2026"], ("2026-12-05", "")),            # unlabelled beats made-on
+        (["EXP 2027 MAR 15"], ("2027-03-15", "expiry")),                      # year first, month by name
+        (["EXP 2027MAR15"], ("2027-03-15", "expiry")),
+        (["BB 2027 SEPT. 5"], ("2027-09-05", "expiry")),
+        (["USE BY 1ST MAR 2027"], ("2027-03-01", "expiry")),                  # ordinal day, not month only
+        (["BEST BY MAR 2ND, 2027"], ("2027-03-02", "expiry")),
+        (["DLUO 15 MARS 2027"], ("2027-03-15", "expiry")),                    # French, Spanish, German
+        (["A CONSOMMER AVANT 5 FEVR 2028"], ("2028-02-05", "expiry")),
+        (["CAD 03 ENE 2028"], ("2028-01-03", "expiry")),
+        (["CONSUMIR PREFERENTEMENTE ANTES DE", "FIN DIC 2027"], ("2027-12-31", "expiry")),
+        (["MHD 20 MÄRZ 2027"], ("2027-03-20", "expiry")),
+        (["ZU VERBRAUCHEN BIS 3 DEZ 2027"], ("2027-12-03", "expiry")),
+        (["HERGESTELLT 20.02.2027 MHD 20.08.2027"], ("2027-08-20", "expiry")),
     ],
 )
 def test_finds_the_expiry_date(lines, expected):
