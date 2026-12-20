@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS barcodes (
     source TEXT NOT NULL,
     fetched_at TEXT NOT NULL
 );
+-- Every assignment a Canvas source has ever sent; first_seen is empty for the ones that were there from the start
+CREATE TABLE IF NOT EXISTS source_news (source_id INTEGER NOT NULL, uid TEXT NOT NULL, first_seen TEXT, PRIMARY KEY (source_id, uid));
 -- Reminders someone already dismissed (so other devices don't pop them up again)
 CREATE TABLE IF NOT EXISTS reminders_seen (key TEXT PRIMARY KEY, seen_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shopping (
@@ -107,6 +109,7 @@ ADDED_COLUMNS = {
         ("kind", "TEXT NOT NULL DEFAULT 'ics'"),
         ("token", "TEXT"),
         ("items", "TEXT"),
+        ("news_from", "TEXT"),       # Canvas: assignments that appear after this moment are news (the bell)
         ("tag", "TEXT"),
         ("member_id", "INTEGER"),
     ],
@@ -167,7 +170,7 @@ def get_settings():
     return s
 
 
-SECRET_SETTINGS = {"password_hash", "feed_key"}
+SECRET_SETTINGS = {"password_hash", "feed_key", "news_seen"}
 
 
 def public_settings():

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.members import check_member, clean_tag
+from app.news import note_items
 from app.store import db
 from app.util import HEX_RE, _iso
 
@@ -127,6 +128,10 @@ async def sync_canvas(source_id: int, base: str, token: str):
                 (json.dumps(items), datetime.now(timezone.utc).isoformat(), err, source_id),
             )
             c.commit()
+        try:
+            note_items(source_id, items, complete=not unreadable)
+        except Exception:
+            pass   # the bell never breaks a sync
         _try_reindex(
             source_id,
             lambda: [(it["id"], it["title"], it["description"], "", it["due"], None, 0, it["url"]) for it in items],
@@ -200,6 +205,7 @@ async def add_source(src: SourceIn):
 def delete_source(source_id: int):
     with closing(db()) as c:
         c.execute("DELETE FROM feed_events WHERE source_id=?", (source_id,))
+        c.execute("DELETE FROM source_news WHERE source_id=?", (source_id,))
         c.execute("DELETE FROM sources WHERE id=?", (source_id,))
         c.commit()
     return {"ok": True}

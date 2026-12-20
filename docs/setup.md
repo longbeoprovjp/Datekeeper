@@ -172,7 +172,8 @@ docker compose exec calendar python scripts/reset_password.py          # Docker
 
 Event reminders and the morning food alert pop up in any open copy of the app. To get them while the tab is in
 the background, press **Settings &rarr; Customize &rarr; Allow browser notifications** (it needs HTTPS, such as
-your Tailscale address). Nothing is sent when no copy of the page is open; that's on the roadmap.
+your Tailscale address). New Canvas assignments are counted on the bell at the top, and notify you the same way.
+Nothing is sent when no copy of the page is open; that's on the roadmap.
 
 ## Calendar export
 

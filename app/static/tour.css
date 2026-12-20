@@ -1,0 +1,20 @@
+/* The quick tour (tour.js): driver.js pop-ups in the app's own colours, and the card that offers it. */
+.driver-popover.dk-tour { background:var(--surface); color:var(--fg); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px;
+  max-width:min(340px, calc(100vw - 24px)); box-shadow:var(--shadow-lg); font-family:var(--font); }
+.dk-tour .driver-popover-title { font-family:inherit; font-size:17px; line-height:1.35; padding-right:22px; }
+.dk-tour .driver-popover-description { font-family:inherit; font-size:14.5px; line-height:1.55; }
+.dk-tour .driver-popover-progress-text, .dk-tour .driver-popover-close-btn { color:var(--muted); font-family:inherit; }
+.dk-tour .driver-popover-close-btn:hover, .dk-tour .driver-popover-close-btn:focus-visible { color:var(--fg); }
+.dk-tour .driver-popover-footer-btn { background:var(--surface); color:var(--fg); border:1px solid var(--line-strong); border-radius:var(--radius-sm);
+  padding:7px 14px; font-family:inherit; font-size:14px; font-weight:600; line-height:1.3; }
+.dk-tour .driver-popover-footer-btn:hover, .dk-tour .driver-popover-footer-btn:focus-visible { background:var(--surface-2); }
+.dk-tour .driver-popover-next-btn, .dk-tour .driver-popover-next-btn:hover, .dk-tour .driver-popover-next-btn:focus-visible {
+  background:var(--accent); color:var(--accent-fg); border-color:transparent; }
+.dk-tour .driver-popover-footer-btn:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
+.dk-tour .driver-popover-arrow-side-left { border-left-color:var(--surface); } .dk-tour .driver-popover-arrow-side-right { border-right-color:var(--surface); }
+.dk-tour .driver-popover-arrow-side-top { border-top-color:var(--surface); } .dk-tour .driver-popover-arrow-side-bottom { border-bottom-color:var(--surface); }
+.tourcard.panel { position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:30; width:min(330px, calc(100vw - 24px));
+  padding:16px 18px; background:var(--surface); box-shadow:var(--shadow-lg); }
+.tourcard b { font-size:16px; } .tourcard p { margin:4px 0 12px; font-size:14px; }
+.tourcard div { display:flex; gap:8px; justify-content:flex-end; }
+@media (max-width:520px) { .tourcard.panel { right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); } }

@@ -546,11 +546,21 @@ if (location.search.includes('debug=1')) {
   .toast button:hover { border-color:var(--bg); }
   @media (prefers-reduced-motion: reduce) { .sel-bar, .toast { animation:none; } }
 
+  /* the bell: new Canvas assignments */
+  #bell { position:relative; flex:none; }
+  #bell .badge { position:absolute; top:-5px; right:-5px; }
+  #newsDialog { width:min(460px, calc(100vw - 32px)); }
+  .news-item { display:block; width:100%; text-align:left; height:auto; padding:10px; margin:0; border:0; border-bottom:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; font-weight:400; white-space:normal; }
+  .news-item:hover { background:var(--surface-2); }
+  .news-item b { display:block; overflow-wrap:anywhere; }
+  .news-item.unread b::before { content:""; display:inline-block; width:8px; height:8px; margin:0 7px 1px 0; border-radius:50%; background:var(--accent); }
+
   /* ===== phones & small windows ===== */
   @media (max-width:800px) {
     body { padding:10px; gap:10px; }
     #topbar { flex-wrap:wrap; top:6px; gap:8px; }
     .modes { margin-left:auto; }
+    #bell { order:2; }
     .search { order:3; flex-basis:100%; max-width:none; margin-left:0; }
     .panel { padding:12px; }
     /* the side window slides in over the page instead of pushing the calendar below it */
@@ -616,6 +626,7 @@ if (location.search.includes('debug=1')) {
     <input id="searchInput" type="search" placeholder="Search events..." autocomplete="off" aria-label="Search">
     <div id="searchResults" class="results" hidden></div>
   </div>
+  <button id="bell" type="button" class="icon" title="New assignments" aria-label="New assignments" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="badge" id="bellBadge" hidden>0</span></button>
 </header>
 
 <div class="layout">
@@ -1018,6 +1029,7 @@ if (location.search.includes('debug=1')) {
     <button id="menuAccounts" type="button"><span>Modify accounts<small>The people in your home</small></span></button>
     <button id="menuSecurity" type="button"><span>Password<small id="menuSecurityNote">Ask for a password before anyone can use the app</small></span></button>
     <button id="menuExport" type="button"><span>Export calendar<small>Your events as an .ics file, or a link a calendar app can follow</small></span></button>
+    <button id="menuTour" type="button"><span>Take the tour<small>A one-minute look around the calendar and food sides</small></span></button>
   </div>
 </dialog>
 
@@ -1094,6 +1106,16 @@ if (location.search.includes('debug=1')) {
     <button type="button" data-scope="all"><span>All events</span></button>
   </div>
   <div class="row" style="justify-content:flex-end"><button type="button" id="scopeCancel">Cancel</button></div>
+</dialog>
+
+<!-- ===== The bell ===== -->
+<dialog id="newsDialog">
+  <div class="dlg-head">
+    <h3>New assignments</h3>
+    <button type="button" id="newsClose" aria-label="Close">&times;</button>
+  </div>
+  <div class="muted" id="newsNote"></div>
+  <div id="newsList" style="margin-top:8px"></div>
 </dialog>
 
 <!-- ===== Event reminder ===== -->
@@ -1950,7 +1972,7 @@ async function checkReminders() {
     }
     store.set('cal.told', JSON.stringify([...told].slice(-200)));
   }
-  if (document.querySelector('dialog[open]')) return;   // never on top of something you're doing; next minute instead
+  if (document.querySelector('dialog[open], .driver-popover')) return;   // never on top of something you're doing (or the tour); next minute instead
   remindShown = due;
   const list = $('remindList'); list.replaceChildren();
   for (const e of due) {
@@ -1975,6 +1997,58 @@ $('remindLater').onclick = () => {
 };
 $('remindClose').onclick = () => $('remindLater').onclick();   // closing = ask again later, not "seen"
 setInterval(checkReminders, 60000);
+
+/* ---------- the bell: new Canvas assignments ---------- */
+let news = { items: [], unread: 0 }, newsKnown = null;   // newsKnown: what this page has already told you about
+async function checkNews() {
+  const who = $('account').value;
+  let r;
+  try { r = await api('/api/news' + (who ? `?member=${encodeURIComponent(who)}` : '')); } catch { return; }
+  if (who !== $('account').value) return;
+  news = r;
+  $('bell').hidden = !r.canvas;
+  $('bellBadge').hidden = !r.unread; $('bellBadge').textContent = r.unread > 99 ? '99+' : r.unread;
+  const label = r.unread ? `${r.unread} new assignment${r.unread === 1 ? '' : 's'}` : 'New assignments';
+  $('bell').title = label; $('bell').setAttribute('aria-label', label);
+  const unread = r.items.filter(e => e.unread);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    let told; try { told = new Set(JSON.parse(store.get('cal.newstold', '[]'))); } catch { told = new Set(); }
+    const tell = unread.filter(e => !told.has(e.key));
+    // one notification for a pile, not a pile of notifications
+    if (tell.length) try { new Notification(tell.length === 1 ? tell[0].title : `${tell.length} new assignments`, { body: tell.length === 1 ? `Due ${whenText(tell[0])}` : tell.slice(0, 3).map(e => e.title).join('\n'), tag: 'dk-news' }); } catch {}
+    for (const e of tell) told.add(e.key);
+    store.set('cal.newstold', JSON.stringify([...told].slice(-300)));
+  }
+  const late = newsKnown && unread.filter(e => !newsKnown.has(e.key));
+  newsKnown = new Set([...(newsKnown || []), ...r.items.map(e => e.key)]);
+  if (late && late.length) {   // it came in while the page was open
+    cal.refetchEvents(); loadMeta();
+    if (!document.querySelector('dialog[open], .driver-popover'))
+      toast(late.length === 1 ? `New assignment: ${late[0].title}` : `${late.length} new assignments`, { label: 'Show', run: openNews });
+  }
+}
+async function openNews() {
+  const list = $('newsList'); list.replaceChildren();
+  $('newsNote').textContent = news.items.length ? 'From Canvas, newest first. Click one for its details.'
+    : 'Nothing new. When a teacher adds an assignment in Canvas, it shows up here.';
+  for (const e of news.items) {
+    const row = document.createElement('button'); row.type = 'button'; row.className = 'news-item' + (e.unread ? ' unread' : '');
+    row.append(Object.assign(document.createElement('b'), { textContent: e.title }),
+               Object.assign(document.createElement('span'), { className: 'muted', textContent: `Due ${whenText(e)}` }));
+    row.onclick = () => { $('newsDialog').close(); showEvent(e); };
+    list.append(row);
+  }
+  if (!$('newsDialog').open) $('newsDialog').showModal();
+  if (news.unread) {
+    const upto = news.items.reduce((m, e) => e.found > m ? e.found : m, '');
+    try { await api('/api/news/seen', send('POST', { upto })); } catch { return; }
+    checkNews();
+  }
+}
+$('bell').onclick = openNews;
+$('newsClose').onclick = () => $('newsDialog').close();
+$('account').addEventListener('change', () => { newsKnown = null; checkNews(); });
+setInterval(checkNews, 60000);
 
 /* ---------- password ---------- */
 let auth = { required: false, signed_in: false };
@@ -2055,6 +2129,7 @@ loadMeta().then(() => { cal.refetchEvents(); if (mode === 'food') loadFood(); })
 initFood();
 loadAuth();
 setTimeout(checkReminders, 1500);
+checkNews();
 (async () => {
   try { settings = await api('/api/settings'); } catch {}
   if (window.dkLook) dkLook.seed(settings);   // the first time in this browser: keep the look the home already had
@@ -2104,5 +2179,8 @@ document.querySelectorAll('input[type=password]').forEach(input => {
 });
 </script>
 <script src="/static/customize.js"></script>
+<link rel="stylesheet" href="/static/vendor/driver.js/driver.css"><link rel="stylesheet" href="/static/tour.css">
+<script src="/static/vendor/driver.js/driver.js"></script>
+<script src="/static/tour.js"></script>
 </body>
 </html>

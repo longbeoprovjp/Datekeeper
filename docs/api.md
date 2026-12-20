@@ -24,6 +24,8 @@ anywhere other than a private network.
 | `GET` | `/search?q=&by=keyword\|tag` | Search all events (accent-insensitive) |
 | `GET` | `/tags` | Tags in use (`?scope=local` for your own events only) |
 | `GET` | `/reminders` | Reminders that are due now (each with a `key`). Optional `member` |
+| `GET` | `/news` | New Canvas assignments that aren't due yet, and how many are `unread`. Optional `member` |
+| `POST` | `/news/seen` | `{"upto": "..."}`: the `found` time of the newest one shown; everything up to it counts as read |
 | `POST` | `/reminders/dismiss` | `{"keys": [...]}`: hide those reminders on every device |
 | `GET` | `/export/events.ics` | Your events as iCalendar. `download=true` to save as a file, `member` to filter |
 | `GET` · `POST` | `/export/link`, `/export/link/reset` | The subscription link (with its key), or a new one |

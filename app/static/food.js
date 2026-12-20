@@ -659,7 +659,7 @@ async function refreshAlarm() {
   if (!a.enabled || !a.fired || a.dismissed || !a.items.length) return;
   notifyOnce(a);
   // show the pop-up once per day per page load, and never on top of something you're typing into
-  if (alarmShownDay !== a.today && !document.querySelector('dialog[open]')) { alarmShownDay = a.today; showAlarm(a); }
+  if (alarmShownDay !== a.today && !document.querySelector('dialog[open], .driver-popover')) { alarmShownDay = a.today; showAlarm(a); }
 }
 
 /* ---------- food reminder settings (Settings → Notifications & reminders) ---------- */

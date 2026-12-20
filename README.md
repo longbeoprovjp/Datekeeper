@@ -58,7 +58,8 @@ python3 -m venv .venv
 ```
 
 Open **http://localhost:8000** on this machine, or `http://<this-machine's-ip>:8000` from another device on your
-network. All data lives in one SQLite file in `data/`.
+network. All data lives in one SQLite file in `data/`. The app offers a
+one-minute tour the first time; it's also under **Settings &rarr; Take the tour**.
 
 To use **scanning** from your phone, follow [docs/setup.md](docs/setup.md#phone-scanning). It covers HTTPS for
 the camera, the optional text-reading and recognition installs, and adding the page to your home screen. For
@@ -80,7 +81,8 @@ the camera, the optional text-reading and recognition installs, and adding the p
   side by side.
 - **Google Calendar** through its private iCal link, and any other `.ics` feed.
 - **Canvas** through its API, including **concluded courses**, so old assignments stay visible. Each assignment
-  shows its submission status and score, with a button that opens it in Canvas.
+  shows its submission status and score, with a button that opens it in Canvas. A **bell** at the top counts the
+  assignments that appeared since you last opened it.
 - **Your own events**: title, details, tag, who it's for, all-day or timed. Each tag gets its own colour.
 - **Repeating events** (every day, week, month or year, optionally until a date). Change or delete just one time,
   that time and the ones after it, or all of them, like in Google Calendar.
@@ -176,6 +178,7 @@ Ideas and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Built with [FastAPI](https://fastapi.tiangolo.com/), [FullCalendar](https://fullcalendar.io/),
 [html5-qrcode](https://github.com/mebjas/html5-qrcode), [RapidOCR](https://github.com/RapidAI/RapidOCR),
+[driver.js](https://github.com/kamranahmedse/driver.js) (the tour),
 [OpenAI CLIP](https://github.com/openai/CLIP) (ONNX export by [Xenova](https://huggingface.co/Xenova/clip-vit-large-patch14))
 and product data from [Open Food Facts](https://world.openfoodfacts.org/) (ODbL).
 

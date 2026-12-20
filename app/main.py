@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, calendar, events, feeds, food, members, recognize, scanning, settings, shopping
+from app import auth, calendar, events, feeds, food, members, news, recognize, scanning, settings, shopping
 from app.feeds import sync_loop
 from app.scanning import _warm_recogniser
 from app.store import init_db
@@ -30,7 +30,7 @@ app = FastAPI(lifespan=lifespan)
 app.middleware("http")(auth.require_sign_in)
 # Order matters: FastAPI takes the first route that matches, and /api/food/read-date (scanning) must come before
 # /api/food/{food_id} (food).
-for module in (auth, feeds, members, settings, events, calendar, shopping, scanning, food):
+for module in (auth, feeds, members, settings, events, calendar, news, shopping, scanning, food):
     app.include_router(module.router)
 
 

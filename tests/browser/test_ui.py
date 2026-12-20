@@ -60,6 +60,7 @@ def browser():
 @pytest.fixture()
 def page(browser, server):
     ctx = browser.new_context(base_url=server, viewport={"width": 1280, "height": 900})
+    ctx.add_init_script("if (!localStorage.getItem('dk-tour')) localStorage.setItem('dk-tour', 'no')")   # no tour card, except in its tests
     pg = ctx.new_page()
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
@@ -200,6 +201,46 @@ def test_a_reminder_pops_up_and_can_be_dismissed(page, server):
     assert call(server, "GET", "/api/reminders")["items"] == []
 
 
+@pytest.mark.parametrize("width,height", [(1280, 900), (390, 844)])
+def test_the_bell_counts_shows_and_clears_new_assignments(page, width, height):
+    """The server's side is in test_news.py; here /api/news is made up."""
+    page.set_viewport_size({"width": width, "height": height})
+    due = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    state = {"canvas": False, "items": [], "seen": ""}
+
+    def add(i, title):
+        state["items"].insert(0, {"key": f"news-1-{i}", "found": f"2026-01-0{i}", "title": title, "start": due, "end": None, "allDay": False,
+                                  "extendedProps": {"source": "Canvas", "sourceKind": "canvas", "description": "", "url": "https://school.test/a"}})
+
+    def answer(route):
+        if route.request.method == "POST":
+            state["seen"] = json.loads(route.request.post_data)["upto"]
+            return route.fulfill(json={"ok": True})
+        items = [{**e, "unread": e["found"] > state["seen"]} for e in state["items"]]
+        route.fulfill(json={"canvas": state["canvas"], "unread": sum(e["unread"] for e in items), "items": items})
+    page.route("**/api/news**", answer)
+    page.goto("/"); no_alarm(page)
+    expect(page.locator("#bell")).to_be_hidden()                    # no Canvas calendar: no bell
+    state["canvas"] = True
+    add(1, "Essay <b>1</b>")
+    page.evaluate("checkNews()")
+    expect(page.locator("#bellBadge")).to_have_text("1")
+    box = page.locator("#bell").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= width and box["y"] < 70
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    expect(page.locator("#toast")).to_contain_text("Essay <b>1</b>")  # the page was open: told at once, as plain text
+    page.click("#toastAction")
+    expect(page.locator(".news-item.unread")).to_have_count(1)
+    expect(page.locator("#bellBadge")).to_be_hidden()
+    page.click(".news-item")
+    expect(page.locator("#evdTitle")).to_have_text("Essay <b>1</b>")
+    expect(page.locator("#evdActions a")).to_have_text("Open in Canvas")
+    page.click("#closeEvd")
+    page.click("#bell")
+    expect(page.locator(".news-item")).to_have_count(1)
+    expect(page.locator(".news-item.unread")).to_have_count(0)
+
+
 def test_export_dialog_gives_a_download_and_a_link(page):
     page.goto("/")
     no_alarm(page)
@@ -321,3 +362,56 @@ def test_password_sign_in(page, browser, server):
         page.click("#secOff")
         page.click("#confirmYes")
         expect(page.locator("#secMsg")).to_contain_text("turned off")
+
+
+# ---------- the tour ----------
+
+@pytest.mark.parametrize("width,height", [(1280, 900), (1000, 560), (390, 844)])
+def test_the_tour_points_at_visible_things_and_puts_you_back(page, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto("/?mode=food")
+    no_alarm(page)
+    if width < 800:
+        page.click("#toggleSide")
+    page.click("#openSettingsMenu")
+    page.click("#menuTour")
+    pop, sides = page.locator(".driver-popover"), []
+    for i in range(1, 7):
+        expect(page.locator(".driver-popover-progress-text")).to_have_text(f"{i} of 6")
+        page.wait_for_timeout(500)
+        box, at = pop.bounding_box(), page.locator(".driver-active-element").bounding_box()
+        assert box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= width and box["y"] + box["height"] <= height, i
+        assert at["width"] > 0 and at["y"] < height and at["y"] + at["height"] > 0, i
+        sides.append(page.evaluate("document.documentElement.dataset.mode"))
+        page.click(".driver-popover-next-btn") if i % 2 else page.keyboard.press("ArrowRight")
+    assert sides == ["calendar"] * 3 + ["food"] * 2 + ["calendar"]
+    expect(pop).to_have_count(0)
+    assert page.evaluate("document.documentElement.dataset.mode") == "food"      # back where it started
+    page.evaluate("$('menuTour').click()")
+    for _ in range(3):
+        page.click(".driver-popover-next-btn")
+    page.click(".driver-popover-prev-btn")
+    expect(page.locator(".driver-popover-title")).to_have_text("Change the view")
+    page.keyboard.press("Escape")
+    expect(pop).to_have_count(0)
+
+
+def test_the_tour_is_offered_once(browser, server):
+    ctx = browser.new_context(base_url=server)
+    page = ctx.new_page()
+    page.goto("/?mode=calendar")
+    page.wait_for_timeout(300)
+    expect(page.locator("#tourcard")).to_have_count(0)          # not on links from elsewhere
+    page.goto("/")
+    page.click("#tourcard [data-no]")
+    page.reload()
+    page.wait_for_timeout(300)
+    expect(page.locator("#tourcard")).to_have_count(0)
+    page.evaluate("localStorage.removeItem('dk-tour')")
+    page.reload()
+    page.click("#tourcard [data-yes]")
+    expect(page.locator(".driver-popover-title")).to_have_text("Calendar and Food")
+    page.reload()
+    page.wait_for_timeout(300)
+    expect(page.locator("#tourcard")).to_have_count(0)
+    ctx.close()
