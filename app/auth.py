@@ -94,12 +94,21 @@ def _dashboard_key_ok(request):
     return bool(DASHBOARD_KEY and given) and hmac.compare_digest(given, DASHBOARD_KEY)
 
 
+def _tailscale_ok(request):
+    """HOME_CALENDAR_TAILSCALE_USERS: Tailscale logins (comma-separated) that count as signed in when the page comes
+    through `tailscale serve`, which adds a Tailscale-User-Login header. Only set it when the app's port can be reached
+    by nothing but tailscale serve (e.g. "127.0.0.1:8000:8000"): anything that reaches the port directly could write
+    that header itself."""
+    users = {u.strip().lower() for u in os.environ.get("HOME_CALENDAR_TAILSCALE_USERS", "").split(",") if u.strip()}
+    return bool(users) and request.headers.get("tailscale-user-login", "").strip().lower() in users
+
+
 async def require_sign_in(request: Request, call_next):
     path = request.url.path
     # /brand/: the app's icon, which the sign-in page and the phone's home screen need before anyone signs in
     if path.startswith(("/static/", "/brand/")) or path in OPEN_PATHS or not _stored_password():
         return await call_next(request)
-    if (_session_ok(request) or (path == "/api/export/events.ics" and _feed_key_ok(request))
+    if (_session_ok(request) or _tailscale_ok(request) or (path == "/api/export/events.ics" and _feed_key_ok(request))
             or (path == "/api/dashboard" and _dashboard_key_ok(request))):
         return await call_next(request)
     if path.startswith("/api/") or path in ("/docs", "/redoc", "/openapi.json"):

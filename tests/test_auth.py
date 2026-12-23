@@ -91,3 +91,12 @@ def test_calendar_apps_can_subscribe_with_the_export_key(locked):
     assert s.get("/api/export/events.ics").status_code == 401
     assert s.get("/api/export/events.ics?key=wrong").status_code == 401
     assert s.get("/api/events?start=2026-01-01&end=2026-02-01&" + path.split("?")[1]).status_code == 401  # only the .ics
+
+
+def test_listed_tailscale_login_counts_as_signed_in(locked, monkeypatch):
+    monkeypatch.setenv("HOME_CALENDAR_TAILSCALE_USERS", "me@example.com")
+    s = stranger()
+    assert s.get("/api/food", headers={"Tailscale-User-Login": "ME@example.com"}).status_code == 200
+    assert s.get("/api/food", headers={"Tailscale-User-Login": "someone@example.com"}).status_code == 401
+    monkeypatch.delenv("HOME_CALENDAR_TAILSCALE_USERS")
+    assert s.get("/api/food", headers={"Tailscale-User-Login": "me@example.com"}).status_code == 401   # off by default
