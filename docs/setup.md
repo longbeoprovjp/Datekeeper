@@ -168,6 +168,14 @@ DB_PATH=data/calendar.db .venv/bin/python scripts/reset_password.py   # systemd 
 docker compose exec calendar python scripts/reset_password.py          # Docker
 ```
 
+### Sign in with Tailscale
+
+If you reach the app through `tailscale serve` ([phone scanning, step 1](#1-give-the-phone-https)), your own devices
+can skip the password: set `HOME_CALENDAR_TAILSCALE_USERS` to your Tailscale logins, comma-separated, and restart.
+`tailscale serve` tells the app who is visiting, and those logins count as signed in. Only do this when nothing but
+`tailscale serve` can reach the app's port (bind it to `127.0.0.1`): a device that reaches the port directly could
+claim to be anyone.
+
 ## Reminders and notifications
 
 Event reminders and the morning food alert pop up in any open copy of the app. To get them while the tab is in
