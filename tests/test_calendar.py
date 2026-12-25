@@ -1,4 +1,3 @@
-import base64
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -52,7 +51,7 @@ def test_create_edit_delete_an_event(client):
 
 
 def test_bulk_delete_removes_only_the_chosen_events(client, add_source):
-    a, b, keep = make_event(client, title="A"), make_event(client, title="B"), make_event(client, title="Keep")
+    a, b, _keep = make_event(client, title="A"), make_event(client, title="B"), make_event(client, title="Keep")
     add_source(name="Feed", ics=ics())
     before = {e["title"] for e in events(client)}
     r = client.post("/api/local-events/delete", json={"ids": [a, b, b, 99999]})   # repeats and unknown ids are fine

@@ -23,8 +23,8 @@ def test_add_rename_and_delete_accounts(client):
 
 def test_deleting_an_account_keeps_their_events_and_feeds_as_everyones(client, add_source, member):
     am = member("Am")
-    eid = client.post("/api/local-events", json={"title": "Mine", "start": "2099-01-01T10:00", "member_id": am}).json()["id"]
-    sid = add_source("Feed", ics="BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", member_id=am)
+    client.post("/api/local-events", json={"title": "Mine", "start": "2099-01-01T10:00", "member_id": am})
+    add_source("Feed", ics="BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", member_id=am)
     client.delete(f"/api/members/{am}")
     assert client.get("/api/sources").json()[0]["member_id"] is None
     found = client.get("/api/search", params={"q": "mine"}).json()

@@ -1,5 +1,4 @@
 """The Customize screen's setups, the app's name and icon, and the phone background."""
-import io
 
 import pytest
 

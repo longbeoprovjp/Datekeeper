@@ -232,7 +232,7 @@ def test_alarm_settings_are_validated(client):
 # ---------- several at once ----------
 
 def test_bulk_used_tossed_restore_and_delete(client):
-    a, b, c, keep = add(client, name="A"), add(client, name="B"), add(client, name="C"), add(client, name="Keep")
+    a, b, c, _keep = add(client, name="A"), add(client, name="B"), add(client, name="C"), add(client, name="Keep")
     r = client.post("/api/food/bulk", json={"ids": [a, b, b, 99999], "action": "used"})
     assert r.status_code == 200 and r.json() == {"changed": 2}
     assert get(client, a)["status"] == "used" and get(client, a)["status_on"] == d(0)
