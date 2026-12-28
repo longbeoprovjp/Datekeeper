@@ -504,6 +504,34 @@ def test_password_sign_in(page, browser, server):
         expect(page.locator("#secMsg")).to_contain_text("turned off")
 
 
+def test_a_request_in_flight_does_not_send_you_to_sign_in_while_you_set_a_password(page, server):
+    page.goto("/")
+    no_alarm(page)
+    saving, asked = [], []
+    page.route("**/api/auth/password", hold(saving))
+    page.click("#openSettingsMenu")
+    page.click("#menuSecurity")
+    page.fill("#secNew", "kitchen42")
+    page.fill("#secNew2", "kitchen42")
+    page.click("#secSave")
+    wait_for(page, saving)
+
+    def refused_once(route):   # what the server says between saving the password and this page getting its sign-in
+        asked.append(route)
+        route.fulfill(status=401, json={"detail": "Sign in first"}) if len(asked) == 1 else route.continue_()
+    page.route("**/api/news*", refused_once)
+    page.evaluate("void checkNews()")
+    wait_for(page, asked)
+    page.unroute("**/api/auth/password")
+    saving[0].continue_()
+    try:
+        expect(page.locator("#secMsg")).to_contain_text("Password set")
+        expect(page).to_have_url(re.compile(r"/$"))
+        wait_for(page, asked, 2)
+    finally:
+        page.request.put("/api/auth/password", data={"current": "kitchen42", "new": ""})
+
+
 # ---------- the tour ----------
 
 @pytest.mark.parametrize("width,height", [(1280, 900), (1000, 560), (390, 844)])

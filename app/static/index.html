@@ -1212,8 +1212,12 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-async function api(path, opts) {
+let pwBusy = null, pwCount = 0;   // this page is changing the password now / how often it did
+async function api(path, opts, again) {
+  const n = pwCount;
   const r = await fetch(path, opts);
+  // Asked while this page itself set the password: refused only because its new sign-in wasn't here yet. Ask again.
+  if (r.status === 401 && !again && (pwBusy || n !== pwCount)) { await pwBusy; return api(path, opts, true); }
   if (r.status === 401 && !path.startsWith('/api/login')) {   // a password was set (or this device was signed out)
     location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
     throw new Error('Sign in first');
@@ -2166,13 +2170,18 @@ function renderSecurity() {
 $('menuSecurity').onclick = async () => { $('settingsMenuDialog').close(); await loadAuth(); renderSecurity(); $('securityDialog').showModal(); };
 $('closeSecurityX').onclick = () => $('securityDialog').close();
 function secDone(text) { $('secMsg').textContent = text; $('secMsg').className = 'msg ok'; }
+async function putPassword(current, pw) {
+  const p = api('/api/auth/password', send('PUT', { current, new: pw }), true);
+  pwBusy = p.catch(() => {});
+  try { await p; pwCount++; } finally { pwBusy = null; }
+}
 $('secForm').onsubmit = async e => {
   e.preventDefault();
   if ($('secNew').value.length < 6) { $('secMsg').textContent = 'Use at least 6 characters.'; return; }
   if ($('secNew').value !== $('secNew2').value) { $('secMsg').textContent = 'The two passwords don\'t match.'; return; }
   hidePasswords($('secForm'));   // hidden again before sending, so the browser can offer to save it
   try {
-    await api('/api/auth/password', send('PUT', { current: $('secCurrent').value, new: $('secNew').value }));
+    await putPassword($('secCurrent').value, $('secNew').value);
     const was = auth.required;
     await loadAuth(); renderSecurity();
     secDone(was ? 'Changed. Other devices need the new password.' : 'Password set. Other devices will be asked for it.');
@@ -2181,7 +2190,7 @@ $('secForm').onsubmit = async e => {
 $('secOff').onclick = async () => {
   if (!$('secCurrent').value) { $('secMsg').textContent = 'Type the current password first.'; $('secCurrent').focus(); return; }
   if (!await confirmBox({ title: 'Turn the password off?', text: 'Anyone who can reach the app will be able to use it again.', yes: 'Turn off' })) return;
-  try { await api('/api/auth/password', send('PUT', { current: $('secCurrent').value, new: '' })); await loadAuth(); renderSecurity(); secDone('Password turned off.'); }
+  try { await putPassword($('secCurrent').value, ''); await loadAuth(); renderSecurity(); secDone('Password turned off.'); }
   catch (err) { $('secMsg').textContent = err.message; }
 };
 $('secOthers').onclick = async () => {
