@@ -684,7 +684,7 @@ function showAlarm(a) {
     list.append(r);
   }
   $('alarmTitle').textContent = a.items.length === 1 ? '1 food item is running low on time' : `${a.items.length} food items are running low on time`;
-  $('alarmSub').textContent = `Each has ${a.pct}% or less of its intended time left.`;
+  $('alarmSub').textContent = `Use these first: ${a.pct}% or less of their time is left.`;
   $('alarmDialog').showModal();
 }
 function notifyOnce(a) {   // a desktop notification too, if the browser allows it (needs https or localhost)
