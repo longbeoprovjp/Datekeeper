@@ -299,6 +299,42 @@ def test_used_up_then_onto_the_shopping_list_then_ticked_by_buying_it(page, serv
     expect(page.locator("#shopCount")).to_be_hidden()
 
 
+def test_undo_of_restore_keeps_the_day_it_was_tossed(page, server):
+    day = (datetime.now() - timedelta(days=40)).strftime("%Y-%m-%d")
+    fid = add_food(server, "Old milk", 1)
+    call(server, "POST", "/api/food/bulk", {"ids": [fid], "action": "tossed", "on": day})
+    page.goto("/?mode=food&foodview=list")
+    no_alarm(page)
+    page.select_option("#foodStatus", "all")
+    page.click("#foodSelBtn")
+    page.locator(".food-row", has_text="Old milk").click()
+    page.click("#foodSelRestore")
+    expect(page.locator("#toastText")).to_contain_text("back in stock")
+    page.locator("#toast button", has_text="Undo").click()
+    expect(page.locator("#toastText")).to_contain_text("Undone")
+    (it,) = call(server, "GET", "/api/food?status=all")
+    assert (it["status"], it["status_on"]) == ("tossed", day)
+
+
+def test_a_late_suggestion_does_not_change_another_item(page, server):
+    add_food(server, "Bread", 3, category="Other", place="Pantry")
+    page.goto("/?mode=food&foodview=list")
+    no_alarm(page)
+    page.evaluate("""() => { const real = api; window.lateDone = false; window.release = null;
+      api = (u, ...r) => u.includes('/food/suggest')
+        ? new Promise(ok => { window.release = () => { ok({ from: 'name', category: 'Dairy', place: 'Fridge' }); window.lateDone = true; }; })
+        : real(u, ...r); }""")
+    page.evaluate("openFoodAdd()")
+    page.fill("#fdName", "Milk")
+    page.press("#fdName", "Tab")
+    page.wait_for_function("window.release !== null")
+    page.click("#fdCancel")
+    page.evaluate("async () => startFoodEdit((await api('/api/food?status=all'))[0])")
+    page.evaluate("window.release()")
+    page.wait_for_function("window.lateDone")
+    assert page.input_value("#fdPlace") == "Pantry"
+
+
 def test_shopping_list_by_hand(page):
     page.goto("/?mode=food&foodview=shop")
     no_alarm(page)

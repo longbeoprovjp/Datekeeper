@@ -91,6 +91,7 @@ def shopping_list():
 @router.post("/api/shopping")
 def add_shopping(item: ShopIn):
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         item_id, added = _shop_add(c, item.name, item.category, item.note)
         c.commit()
         row = c.execute("SELECT * FROM shopping WHERE id=?", (item_id,)).fetchone()
@@ -99,11 +100,14 @@ def add_shopping(item: ShopIn):
 
 @router.post("/api/shopping/add-many")
 def add_shopping_many(body: ShopNames):
-    names = [n for n in body.names if n.strip()][:200]
+    names = [n for n in body.names if n.strip()]
     if not names:
         raise HTTPException(400, "Nothing to add")
+    if len(names) > 1000:
+        raise HTTPException(400, "That's too many at once (1000 at most)")
     added = already = 0
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         for n in names:
             _, new = _shop_add(c, n)
             added, already = added + new, already + (not new)

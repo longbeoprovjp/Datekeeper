@@ -68,11 +68,16 @@ def _check_food(f, c):
         if not 0 <= f.shelf_days <= 3650:
             raise HTTPException(400, "Days must be between 0 and 3650")
         days = f.shelf_days
+        if days > (date.max - bought).days:
+            raise HTTPException(400, "That date is too far away")
         exp = bought + timedelta(days=days)
     else:
         raise HTTPException(400, "Enter an expiry date or how many days it lasts")
     if f.open_days is not None and not 1 <= f.open_days <= 365:
         raise HTTPException(400, "Days after opening must be between 1 and 365")
+    opened = _day(f.opened_on) if f.opened_on else None
+    if opened and f.open_days and f.open_days > (date.max - opened).days:
+        raise HTTPException(400, "That date is too far away")
     return {
         "name": name,
         "category": _canon_type(c, f.category),
@@ -81,7 +86,7 @@ def _check_food(f, c):
         "expires_on": exp.isoformat(),
         "shelf_days": days,
         "open_days": f.open_days,
-        "opened_on": _day(f.opened_on).isoformat() if f.opened_on else None,
+        "opened_on": opened.isoformat() if opened else None,
         "member_id": check_member(c, f.member_id),
         "notes": (f.notes or "").strip()[:500],
         "barcode": _check_barcode(f.barcode) if f.barcode else None,
@@ -111,7 +116,7 @@ def _food_view(r, today, pct):
     eff, start, basis = exp, bought, "date"
     if r["opened_on"] and r["open_days"]:
         opened = date.fromisoformat(r["opened_on"])
-        opened_exp = opened + timedelta(days=r["open_days"])
+        opened_exp = opened + timedelta(days=r["open_days"]) if r["open_days"] <= (date.max - opened).days else exp
         if opened_exp < exp:  # opened food that must be used sooner than the sealed date
             eff, start, basis = opened_exp, opened, "opened"
     total = max(1, (eff - start).days)
@@ -434,6 +439,7 @@ def set_food_status(food_id: int, body: StatusIn):
 class FoodBulkIn(BaseModel):
     ids: list[int]
     action: str  # used | tossed | active | delete
+    on: Optional[str] = None
 
 
 @router.post("/api/food/bulk")
@@ -452,6 +458,10 @@ def food_bulk(body: FoodBulkIn):
             cur = c.execute(f"DELETE FROM foods WHERE id IN ({marks})", ids)
         else:
             on = None if body.action == "active" else date.today().isoformat()
+            if body.action != "active" and body.on is not None:
+                on = _day(body.on).isoformat()
+                if on > date.today().isoformat():
+                    raise HTTPException(400, "That date is in the future")
             cur = c.execute(f"UPDATE foods SET status=?, status_on=? WHERE id IN ({marks})", [body.action, on, *ids])
         c.commit()
     return {"changed": cur.rowcount}

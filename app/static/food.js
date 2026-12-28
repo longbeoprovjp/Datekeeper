@@ -14,6 +14,7 @@ let foodCal = null;           // the expiry calendar (created the first time it 
 let foodQuery = '', foodBy = 'keyword';
 let foodLastEdited = 'days';  // which of "Expires on" / "lasts days" the user touched last
 let foodLoadSeq = 0;
+let suggestRun = 0;
 let alarmShownDay = null;
 let foodSelecting = false;    // "Select" mode in the list: tapping an item ticks it
 const foodSel = new Map();    // id -> item
@@ -214,8 +215,8 @@ function updateFoodBar() {
 
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-async function foodBulk(action, ids) {
-  return api('/api/food/bulk', send('POST', { ids, action }));
+async function foodBulk(action, ids, on) {
+  return api('/api/food/bulk', send('POST', { ids, action, on }));
 }
 
 async function markSelected(action) {
@@ -223,7 +224,7 @@ async function markSelected(action) {
   // Used up / Tossed only apply to food still in stock; Restore only to used or tossed food
   const targets = items.filter(it => (action === 'active') !== isLive(it));
   if (!targets.length) return;
-  const before = new Map(targets.map(it => [it.id, it.status]));   // for Undo
+  const before = new Map(targets.map(it => [it.id, [it.status, it.status_on]]));   // for Undo
   try { await foodBulk(action, targets.map(it => it.id)); } catch (e) { toast(e.message); return; }
   setFoodSelecting(false); afterFoodChange();
   const what = { used: 'used up', tossed: 'tossed', active: 'back in stock' }[action];
@@ -232,8 +233,16 @@ async function markSelected(action) {
     label: 'Undo',
     run: async () => {   // put each one back the way it was
       const groups = {};
-      for (const [id, st] of before) (groups[st] = groups[st] || []).push(id);
-      try { for (const [st, ids] of Object.entries(groups)) await foodBulk(st, ids); } catch (e) { toast(e.message); return; }
+      for (const [id, [st, on]] of before) {
+        const key = JSON.stringify([st, on]);
+        (groups[key] = groups[key] || []).push(id);
+      }
+      try {
+        for (const [key, ids] of Object.entries(groups)) {
+          const [st, on] = JSON.parse(key);
+          await foodBulk(st, ids, on);
+        }
+      } catch (e) { toast(e.message); return; }
       afterFoodChange(); toast('Undone.');
     },
   });
@@ -307,6 +316,7 @@ function showFood(it) {
 
 /* ---------- add / edit pop-up ---------- */
 function resetFoodForm() {
+  suggestRun++;
   foodEditing = null;
   $('foodForm').reset();
   $('fdBought').value = ymd(new Date());
@@ -389,10 +399,12 @@ function syncDateFromDays() {
 
 // pre-fill from what you used last time for this food (or this type), only into empty boxes
 async function suggestFor(fromName) {
+  const run = ++suggestRun;
   if (foodEditing) return;
   const cat = $('fdType').value === '__new__' ? '' : $('fdType').value;
   let s;
   try { s = await api(`/api/food/suggest?name=${enc($('fdName').value.trim())}&category=${enc(cat)}`); } catch { return; }
+  if (run !== suggestRun || foodEditing) return;
   if (!s.from) return;
   if (fromName && s.from === 'name') {
     if ([...$('fdType').options].some(o => o.value === s.category)) $('fdType').value = s.category;
@@ -443,7 +455,7 @@ function renderShopping() {
   $('shopCount').textContent = left.length; $('shopCount').hidden = !left.length;
   const box = $('shopList'); box.replaceChildren();
   if (!shopItems.length) { box.append(h('div', 'muted', 'Nothing on the list. Add things above, or press "Add to list" on food you\'ve used up.')); box.firstChild.style.marginTop = '16px'; return; }
-  const groups = {};
+  const groups = Object.create(null);
   for (const it of left) (groups[it.category] = groups[it.category] || []).push(it);
   for (const [cat, items] of Object.entries(groups)) {
     const head = h('div', 'group-head'); head.append(h('h3', null, `${cat} (${items.length})`));
@@ -727,7 +739,7 @@ function initFood() {
   $('foodStatus').onchange = () => { store.set('cal.fstatus', $('foodStatus').value); loadFood(); };
 
   $('closeFood').onclick = $('fdCancel').onclick = () => $('foodDialog').close();
-  $('foodDialog').addEventListener('close', () => { foodEditing = null; });
+  $('foodDialog').addEventListener('close', () => { suggestRun++; foodEditing = null; });
   $('foodForm').onsubmit = e => { e.preventDefault(); submitFood(false); };
   $('fdAnother').onclick = () => { if ($('foodForm').reportValidity()) submitFood(true); };
   $('fdExpires').oninput = syncDurationFromDate;

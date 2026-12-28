@@ -23,9 +23,15 @@ from app.util import HEX_RE, _iso
 router = APIRouter()
 
 SYNC_MINUTES = int(os.environ.get("SYNC_MINUTES", "15"))
+_locks = {}
 
 
 async def sync_source(source_id: int):
+    async with _locks.setdefault(source_id, asyncio.Lock()):
+        return await _sync_source(source_id)
+
+
+async def _sync_source(source_id: int):
     with closing(db()) as c:
         row = c.execute("SELECT url,kind,token FROM sources WHERE id=?", (source_id,)).fetchone()
     if not row:
@@ -39,11 +45,13 @@ async def sync_source(source_id: int):
             r.raise_for_status()
         icalendar.Calendar.from_ical(r.content)  # validate before saving
         with closing(db()) as c:
-            c.execute(
+            cur = c.execute(
                 "UPDATE sources SET ics=?, last_sync=?, last_error=NULL WHERE id=?",
                 (r.text, datetime.now(timezone.utc).isoformat(), source_id),
             )
             c.commit()
+            if cur.rowcount == 0:
+                return
         _try_reindex(source_id, lambda: _ics_rows(r.text))
     except Exception as e:
         with closing(db()) as c:
@@ -132,11 +140,13 @@ async def sync_canvas(source_id: int, base: str, token: str):
                 prefixes = tuple(f"{cid}-" for cid in unreadable)
                 if isinstance(old, list):
                     items.extend(it for it in old if isinstance(it, dict) and str(it.get("id", "")).startswith(prefixes))
-            c.execute(
+            cur = c.execute(
                 "UPDATE sources SET items=?, last_sync=?, last_error=? WHERE id=?",
                 (json.dumps(items), datetime.now(timezone.utc).isoformat(), err, source_id),
             )
             c.commit()
+            if cur.rowcount == 0:
+                return
         try:
             note_items(source_id, items, complete=not unreadable)
         except Exception:
@@ -324,6 +334,9 @@ def _try_reindex(source_id, make_rows):
     try:
         rows = make_rows()
         with closing(db()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone():
+                return
             c.execute("DELETE FROM feed_events WHERE source_id=?", (source_id,))
             c.executemany(
                 "INSERT INTO feed_events (source_id,uid,title,description,location,start,end,all_day,url) "
