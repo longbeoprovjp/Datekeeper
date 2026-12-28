@@ -15,7 +15,7 @@ anywhere other than a private network.
 | Method | Path | What it does |
 |---|---|---|
 | `GET` | `/events?start=&end=` | Events in a date range. Optional filters: `member`, `kind` (`local` / `api` / `url`), `tag`, `source` |
-| `POST` · `PUT` · `DELETE` | `/local-events`, `/local-events/{id}` | Add, change or remove your own events. Optional `repeat` (`daily` / `weekly` / `monthly` / `yearly`), `repeat_until` (a date) and `remind` (minutes before; for all-day events, before 09:00) |
+| `POST` · `PUT` · `DELETE` | `/local-events`, `/local-events/{id}` | Add, change or remove your own events. Optional `repeat` (`daily` / `weekly` / `monthly` / `yearly`), `repeat_until` (a date) and `remind` (minutes before; for all-day events, before 09:00). An all-day event over several days has an `end`: the day after its last one |
 | `PUT` · `DELETE` | `/local-events/{id}?scope=this\|following\|all&occurrence=YYYY-MM-DD` | For a repeating event: change or delete just one time, that time and the ones after it, or all of them |
 | `POST` | `/local-events/delete` | Delete several of your own events at once: `{"ids": [1, 2, 3]}` (up to 1000). Returns `{"deleted": n}` |
 | `GET` · `POST` | `/sources` | List or add feeds (iCal links or Canvas) |

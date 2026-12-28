@@ -182,8 +182,8 @@
       b.onclick = () => { onpick(); buildColors(); syncLayout(); }; box.append(b);
     };
     card('Default', 'Warm and light, or dark when your device is', ['#f4f2ee', '#ffffff', '#e88426', '#141210', '#1e1b18'], () => dkLook.defaults('auto'));
-    card('Default light', 'The built-in colours, always light', ['#f4f2ee', '#ffffff', '#f8f6f3', '#e88426', '#2f9e5b'], () => dkLook.defaults('light'));
-    card('Default dark', 'The built-in colours, always dark', ['#141210', '#1e1b18', '#252220', '#e88426', '#2f9e5b'], () => dkLook.defaults('dark'));
+    card('Default light', 'The built-in colours, always light', ['#f4f2ee', '#ffffff', '#f8f6f3', '#e88426', '#27864c'], () => dkLook.defaults('light'));
+    card('Default dark', 'The built-in colours, always dark', ['#141210', '#1e1b18', '#252220', '#e88426', '#27864c'], () => dkLook.defaults('dark'));
     for (const s of cfg.setups) card(s.name, s.desc, ['bg', 'surface', 'surface-2', 'calacc', 'foodacc'].map(k => s.colors[k]), () => dkLook.load(s.colors, s.scheme, s.dim));
   }
   function buildColors() {

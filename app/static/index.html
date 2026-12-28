@@ -34,10 +34,10 @@ if (location.search.includes('debug=1')) {
   /* ===== design tokens ===== */
   :root {
     /* the accent follows the mode: orange for the calendar, green for food (so the two can't be mistaken) */
-    --calacc:#e88426; --calaccfg:#1a1a1a; --foodacc:#2f9e5b; --foodaccfg:#ffffff;
+    --calacc:#e88426; --calaccfg:#1a1a1a; --foodacc:#27864c; --foodaccfg:#ffffff;
     --accent:var(--calacc); --accent-fg:var(--calaccfg); --dim:0;
     --bg:#f4f2ee; --surface:#ffffff; --surface-2:#f8f6f3; --fg:#1f1c19; --muted:#6b645c; --line:#e3ddd5; --line-strong:#d2cbc1;
-    --danger:#c0392b; --warn:#d98200; --ok:#2f9e5b;
+    --danger:#c0392b; --warn:#b45f06; --ok:#27864c;
     --accent-soft:color-mix(in srgb, var(--accent) 14%, transparent);
     --panel:var(--surface); --panel-alpha:85%; --bg-image:none;
     --radius:14px; --radius-sm:calc(var(--radius) * .65);
@@ -48,13 +48,13 @@ if (location.search.includes('debug=1')) {
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a;
+      --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a; --warn:#d98200; --ok:#3fae6c;
       --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); --shadow-lg:0 12px 40px rgba(0,0,0,.55);
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a;
+    --bg:#141210; --surface:#1e1b18; --surface-2:#252220; --fg:#eeeae5; --muted:#a29a91; --line:#33302c; --line-strong:#45403a; --warn:#d98200; --ok:#3fae6c;
     --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25); --shadow-lg:0 12px 40px rgba(0,0,0,.55);
     color-scheme: dark;
   }
@@ -808,7 +808,7 @@ if (location.search.includes('debug=1')) {
     <label for="evStart">Starts</label>
     <input id="evStart" type="datetime-local" required>
     <div id="evEndRow">
-      <label for="evEnd">Ends (optional)</label>
+      <label for="evEnd" id="evEndLabel">Ends (optional)</label>
       <input id="evEnd" type="datetime-local">
     </div>
     <div class="two">
@@ -1233,7 +1233,7 @@ async function busy(btn, label, fn) {
   try { return await fn(); }
   finally { btn.replaceChildren(...nodes); btn.removeAttribute('aria-busy'); btn.disabled = false; }
 }
-const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const debounce = (fn, ms) => { let t; const f = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; f.cancel = () => clearTimeout(t); return f; };
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const toLocalInput = d => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -1329,14 +1329,16 @@ function confirmBox({ title, text = '', yes = 'Delete' }) {
 $('closeSettings').onclick = $('closeSettingsX').onclick = () => $('settings').close();
 
 /* ---------- family members, tags, filters ---------- */
+let metaLoaded = false;
 async function loadMeta() {
   let tags;
   [members, tags, localTags] = await Promise.all([api('/api/members'), api('/api/tags'), api('/api/tags?scope=local')]);
   const mOpts = [['', 'Everyone'], ...members.map(m => [String(m.id), m.name])];
   fillSelect($('account'), mOpts, store.get('cal.member', ''));
   store.set('cal.member', $('account').value);
-  fillSelect($('evMember'), mOpts, $('evMember').value || $('account').value);
-  fillSelect($('feedMember'), mOpts, $('feedMember').value || $('account').value);
+  fillSelect($('evMember'), mOpts, metaLoaded ? $('evMember').value : $('account').value);   // '' is Everyone: keep it
+  fillSelect($('feedMember'), mOpts, metaLoaded ? $('feedMember').value : $('account').value);
+  metaLoaded = true;
   fillSelect($('fdMember'), mOpts, $('fdMember').value || '');   // food defaults to Everyone, not to the account you're viewing
   refreshFilter();
   $('tagList').replaceChildren(...tags.map(t => { const o = document.createElement('option'); o.value = t; return o; }));
@@ -1394,6 +1396,7 @@ $('account').onchange = () => {
 let filterReady = false;
 function refreshFilter() {
   if (sources === null || localTags === null) return;  // wait until both are loaded
+  const before = store.get('cal.ftype', '') + '|' + store.get('cal.fsub', '');
   const apis = sources.filter(s => s.kind === 'canvas'), urls = sources.filter(s => s.kind === 'ics');
   const types = [['', 'Everything'], ['local', 'User Added']];
   if (apis.length) types.push(['api', 'APIs']);
@@ -1411,7 +1414,8 @@ function refreshFilter() {
   if (opts) { $('filterSubLabel').textContent = label; fillSelect($('filterSub'), opts, store.get('cal.fsub', '')); }
   else $('filterSub').replaceChildren();
   store.set('cal.fsub', opts ? $('filterSub').value : '');
-  if (!filterReady) { filterReady = true; cal.refetchEvents(); }  // first time: apply the remembered filter
+  const changed = before !== $('filterType').value + '|' + store.get('cal.fsub', '');   // the tag or feed it showed is gone
+  if (!filterReady || changed) { filterReady = true; cal.refetchEvents(); }  // first time: apply the remembered filter
 }
 $('filterType').onchange = () => {
   store.set('cal.ftype', $('filterType').value);  // save the NEW choice first, or refreshFilter() would put the old one back
@@ -1596,7 +1600,7 @@ $('selDelete').onclick = async () => {
   try {
     const r = await api('/api/local-events/delete', send('POST', { ids: [...selected.keys()] }));
     setSelecting(false);
-    cal.refetchEvents(); loadMeta(); runSearch();
+    cal.refetchEvents(); loadMeta(); refreshSearch();
     toast(`Deleted ${r.deleted} event${r.deleted === 1 ? '' : 's'}.`);
   } catch (e) { toast(e.message); }
 };
@@ -1605,9 +1609,19 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- event details pop-up ---------- */
+function lastDay(e) {   // the last day of an all-day event (its end is the day after)
+  if (!e.end) return ymd(parseDT(e.start));
+  const d = parseDT(e.end); d.setDate(d.getDate() - 1);
+  return ymd(d);
+}
 function whenText(e) {
   const s = parseDT(e.start);
-  if (e.allDay) return s.toLocaleDateString(undefined, { dateStyle: 'full' });
+  if (e.allDay) {
+    const last = lastDay(e);
+    if (last <= ymd(s)) return s.toLocaleDateString(undefined, { dateStyle: 'full' });
+    const fmt = { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
+    return `${s.toLocaleDateString(undefined, fmt)} to ${parseDT(last).toLocaleDateString(undefined, fmt)}`;
+  }
   const fmt = { dateStyle: 'medium', timeStyle: 'short' };
   let text = s.toLocaleString(undefined, fmt);
   if (e.end) {
@@ -1693,7 +1707,7 @@ function showEvent(e) {
       } else if (!await confirmBox({ title: `Delete "${e.title}"?`, text: 'This removes the event from your calendar.' })) return;
       try { await api(`/api/local-events/${p.localId}?scope=${scope}&occurrence=${p.occurrence}`, { method: 'DELETE' }); }
       catch (err) { toast(err.message); return; }
-      $('eventDialog').close(); cal.refetchEvents(); loadMeta(); runSearch();
+      $('eventDialog').close(); cal.refetchEvents(); loadMeta(); refreshSearch();
     };
     actions.append(edit, del);
   }
@@ -1705,7 +1719,7 @@ $('closeEvd').onclick = () => $('eventDialog').close();
 
 /* ---------- search ---------- */
 let searchSeq = 0;
-function hideResults() { $('searchResults').hidden = true; }
+function hideResults() { searchSeq++; $('searchResults').hidden = true; }   // an answer still on its way is dropped too
 const runSearch = debounce(async () => {
   const text = $('searchInput').value.trim(), box = $('searchResults');
   if (mode === 'food') { foodQuery = text; foodBy = $('searchBy').value; hideResults(); loadFood(); return; }  // in Food, the list itself is filtered
@@ -1750,10 +1764,12 @@ function syncSearchMode() {
   else if (v === 'category') $('searchInput').setAttribute('list', 'foodTypeList');
   else $('searchInput').removeAttribute('list');
 }
+/* after a change: search again only if the results are open */
+function refreshSearch() { if (mode === 'food' || !$('searchResults').hidden) runSearch(); }
 $('searchBy').onchange = () => { syncSearchMode(); runSearch(); };
 $('searchInput').oninput = runSearch;
 $('searchInput').onfocus = () => { if ($('searchInput').value.trim()) runSearch(); };
-$('searchInput').onkeydown = e => { if (e.key === 'Escape') { hideResults(); $('searchInput').blur(); } };
+$('searchInput').onkeydown = e => { if (e.key === 'Escape') { runSearch.cancel(); hideResults(); $('searchInput').blur(); } };
 document.addEventListener('click', e => { if (!e.target.closest('.search')) hideResults(); });
 
 /* ---------- Add new pop-up ---------- */
@@ -1775,13 +1791,16 @@ function openAdd(tab) {
 }
 $('openAdd').onclick = $('quickAdd').onclick = () => (mode === 'food' ? openFoodAdd() : openAdd('event'));
 $('closeAdd').onclick = $('evCancel').onclick = $('feedCancel').onclick = () => $('addDialog').close();
-$('addDialog').addEventListener('close', () => { editingId = null; });
+let addForm = 0;   // goes up when the form closes, so a slow save can't close (and empty) the next one
+$('addDialog').addEventListener('close', () => { editingId = null; addForm++; });
 
 function syncAllDay() {
-  const all = $('evAllDay').checked, v = $('evStart').value;
+  const all = $('evAllDay').checked, v = $('evStart').value, to = $('evEnd').value;   // read both first: changing the type clears them
   $('evStart').type = all ? 'date' : 'datetime-local';
   $('evStart').value = v ? (all ? v.slice(0, 10) : (v.length > 10 ? v : v.slice(0, 10) + 'T09:00')) : '';
-  $('evEndRow').hidden = all;
+  $('evEnd').type = all ? 'date' : 'datetime-local';
+  $('evEnd').value = !to || to.slice(0, 10) <= v.slice(0, 10) && (all || to.length <= 10) ? '' : all ? to.slice(0, 10) : (to.length > 10 ? to : to + 'T17:00');
+  $('evEndLabel').textContent = all ? 'Last day (optional)' : 'Ends (optional)';
   fillRemind(all, $('evRemind').value);
 }
 $('evAllDay').onchange = syncAllDay;
@@ -1833,7 +1852,7 @@ function startEdit(e) {
   $('evAllDay').checked = e.allDay;
   syncAllDay();
   $('evStart').value = e.allDay ? e.start.slice(0, 10) : e.start;
-  $('evEnd').value = !e.allDay && e.end ? e.end : '';
+  $('evEnd').value = !e.end ? '' : e.allDay ? lastDay(e) : e.end;
   syncRoutine();
   for (const b of dayBoxes()) b.checked = (p.repeatDays || []).includes(Number(b.value));
   $('evRepeat').value = p.repeatDays && p.repeatDays.length ? 'days' : (p.repeat || ''); $('evRepeat').onchange();
@@ -1851,9 +1870,15 @@ $('evForm').onsubmit = async e => {
   const onDays = $('evRepeat').value === 'days';
   const days = onDays ? dayBoxes().filter(b => b.checked).map(b => Number(b.value)) : null;
   if (onDays && !days.length) { $('evMsg').textContent = 'Pick at least one day of the week.'; return; }
+  const allDay = $('evAllDay').checked;
+  let end = $('evEnd').value || null;
+  if (allDay && end) {
+    if (end < $('evStart').value) { $('evMsg').textContent = 'The last day is before the first one.'; return; }
+    const after = parseDT(end); after.setDate(after.getDate() + 1); end = ymd(after);   // saved as the day after, like iCalendar
+  }
   const body = {
-    title: $('evTitle').value, description: $('evDesc').value, start: $('evStart').value, end: $('evEnd').value || null,
-    all_day: $('evAllDay').checked, tag: $('evTag').value.trim() || null,
+    title: $('evTitle').value, description: $('evDesc').value, start: $('evStart').value, end,
+    all_day: allDay, tag: $('evTag').value.trim() || null,
     member_id: $('evMember').value ? Number($('evMember').value) : null,
     repeat: onDays ? 'weekly' : ($('evRepeat').value || null), repeat_until: ($('evRepeat').value && $('evUntil').value) || null,
     repeat_days: days,
@@ -1866,15 +1891,16 @@ $('evForm').onsubmit = async e => {
     if (!scope || $('evSubmit').disabled) return;
   }
   const occ = editingEvent && editingEvent.occurrence ? `&occurrence=${editingEvent.occurrence}` : '';
+  const form = addForm;
   $('evMsg').textContent = '';
   try {
     await busy($('evSubmit'), 'Saving…', () => editingId
       ? api(`/api/local-events/${editingId}?scope=${scope}${occ}`, send('PUT', body))
       : api('/api/local-events', send('POST', body)));
-  } catch (err) { $('evMsg').textContent = err.message; return; }
-  $('addDialog').close();
+  } catch (err) { if (form === addForm) $('evMsg').textContent = err.message; else toast("Couldn't save the event: " + err.message); return; }
+  if (form === addForm) $('addDialog').close();
   toast('Event saved.');
-  await loadMeta().catch(() => {}); cal.refetchEvents(); runSearch();
+  await loadMeta().catch(() => {}); cal.refetchEvents(); refreshSearch();
 };
 
 /* ---------- feeds ---------- */
@@ -1917,7 +1943,7 @@ async function loadSources() {
     if (s.last_error) { const er = document.createElement('div'); er.className = 'err'; er.textContent = 'Sync error: ' + s.last_error; box.appendChild(er); }
   }
 }
-function refresh() { loadSources(); loadMeta(); cal.refetchEvents(); runSearch(); }
+function refresh() { loadSources(); loadMeta(); cal.refetchEvents(); refreshSearch(); }
 
 /* ---------- side window: "Up next" (the coming week) and "Use soon" (food about to go off) ---------- */
 function loadSideLists() { clearTimeout(sideListsTimer); sideListsTimer = setTimeout(renderSideLists, 150); }
@@ -1989,6 +2015,7 @@ $('feedForm').onsubmit = async e => {
   e.preventDefault();
   const btn = e.submitter || $('feedForm').querySelector('button[type=submit]');
   if (btn.disabled) return;
+  const form = addForm;
   $('feedMsg').textContent = '';
   try {
     await busy(btn, 'Adding…', () => api('/api/sources', send('POST', {
@@ -1996,8 +2023,9 @@ $('feedForm').onsubmit = async e => {
       token: $('feedToken').value || null, tag: $('feedTag').value.trim() || null,
       member_id: $('feedMember').value ? Number($('feedMember').value) : null,
     })));
-  } catch (err) { $('feedMsg').textContent = err.message; return; }
-  $('addDialog').close(); toast('Feed added.'); refresh();
+  } catch (err) { if (form === addForm) $('feedMsg').textContent = err.message; else toast("Couldn't add the feed: " + err.message); return; }
+  if (form === addForm) $('addDialog').close();
+  toast('Feed added.'); refresh();
 };
 $('sync').onclick = async () => {
   if ($('sync').disabled) return;
@@ -2022,7 +2050,9 @@ function untilText(e) {
 }
 async function checkReminders() {
   let r;
-  try { r = await api('/api/reminders' + ($('account').value ? `?member=${encodeURIComponent($('account').value)}` : '')); } catch { return; }
+  const who = $('account').value;
+  try { r = await api('/api/reminders' + (who ? `?member=${encodeURIComponent(who)}` : '')); } catch { return; }
+  if (who !== $('account').value) return;   // another account was picked meanwhile
   const now = Date.now(), snooze = snoozed();
   const due = r.items.filter(e => !(snooze[e.key] > now));
   if (!due.length) return;

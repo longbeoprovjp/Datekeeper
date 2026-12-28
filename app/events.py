@@ -47,7 +47,13 @@ def _check_local(ev: LocalEventIn):
         raise HTTPException(400, "Title is required")
     try:
         if ev.all_day:
-            start, end = date.fromisoformat(ev.start[:10]).isoformat(), None
+            first, end = date.fromisoformat(ev.start[:10]), None
+            if ev.end:   # the day after the last one, as in iCalendar; the first day itself (or no end) means one day
+                after = date.fromisoformat(ev.end[:10])
+                if after < first:
+                    raise HTTPException(400, "End is before start")
+                end = after.isoformat() if after > first + timedelta(days=1) else None
+            start = first.isoformat()
         else:
             s = datetime.fromisoformat(ev.start)
             start, end = ev.start, (ev.end or None)
@@ -104,7 +110,7 @@ def _repeat_days(r):
 def _occurrences(r, lo, hi, limit=2000):
     """(start, end) of each time one of your events happens that overlaps lo..hi (naive local datetimes).
 
-    An event without an end lasts no time at all; an all-day event lasts its whole day."""
+    An event without an end lasts no time at all; an all-day one lasts its whole day."""
     first = _naive(r["start"])
     length = (_naive(r["end"]) - first) if r["end"] else (timedelta(days=1) if r["all_day"] else timedelta(0))
     if not r["repeat"]:
@@ -135,7 +141,7 @@ def _local_event(r, s, e):
         "id": f"local-{r['id']}" + (f"-{day}" if repeats else ""),
         "title": r["title"],
         "start": _fmt(s, r["all_day"], r["start"]) if repeats else r["start"],
-        "end": (_fmt(e, False, r["end"]) if repeats else r["end"]) if r["end"] else None,
+        "end": (_fmt(e, r["all_day"], r["end"]) if repeats else r["end"]) if r["end"] else None,
         "allDay": bool(r["all_day"]),
         "color": None,  # front end uses the tag's (or the accent) colour
         "extendedProps": {
@@ -214,8 +220,13 @@ def update_local_event(event_id: int, ev: LocalEventIn, scope: str = "all", occu
         member = check_member(c, ev.member_id)
         r = _local_row(c, event_id)
         scope, day = _scope(r, scope, occurrence)
+        new_day = date.fromisoformat(d["start"][:10])
+        if scope != "this" and day is not None and new_day != day and d["repeat_days"] and str(new_day.weekday()) not in d["repeat_days"].split(","):
+            raise HTTPException(400, f"You moved it to a {new_day:%A}, but {new_day:%A} isn't one of the days it repeats on")
         if scope == "this":
             # take this one time out of the series, and save it on its own
+            if day.isoformat() in _skips(r):
+                raise HTTPException(409, "That time was already changed or deleted somewhere else. Reload to see it.")
             _add_skip(c, r, day)
             d.update(repeat=None, repeat_until=None, repeat_days=None)
             new_id = _insert_local(c, d, member)
@@ -237,7 +248,7 @@ def update_local_event(event_id: int, ev: LocalEventIn, scope: str = "all", occu
             new_start = _naive(d["start"]).replace(year=start.year, month=start.month, day=start.day)
             if d["end"]:
                 new_end = new_start + (_naive(d["end"]) - _naive(d["start"]))
-                d["end"] = _fmt(new_end, False, d["end"])
+                d["end"] = _fmt(new_end, d["all_day"], d["end"])
             d["start"] = _fmt(new_start, d["all_day"], d["start"])
             skip = {(date.fromisoformat(x) + timedelta(days=moved)).isoformat() for x in skip}
             if d["repeat_until"] and d["repeat_until"] < d["start"][:10]:

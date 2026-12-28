@@ -83,7 +83,10 @@ the camera, the optional text-reading and recognition installs, and adding the p
 - **Canvas** through its API, including **concluded courses**, so old assignments stay visible. Each assignment
   shows its submission status and score, with a button that opens it in Canvas. A **bell** at the top counts the
   assignments that appeared since you last opened it.
-- **Your own events**: title, details, tag, who it's for, all-day or timed. Each tag gets its own colour.
+- **Your own events**: title, details, tag, who it's for, timed or all-day, over one day or several (a trip, a school
+  break). Each tag gets its own colour.
+- **Priority**: *urgent* events get a red mark, *routine* ones (work, school) are shown quieter and can repeat on set
+  days of the week.
 - **Repeating events** (every day, week, month or year, optionally until a date). Change or delete just one time,
   that time and the ones after it, or all of them, like in Google Calendar.
 - **Reminders** before your events (from "when it starts" to a week before). They pop up in any open copy of the

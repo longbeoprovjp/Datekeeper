@@ -125,6 +125,66 @@ def test_a_weekly_event_and_deleting_one_time(page):
     expect(page.locator(".fc-day[data-date='2030-01-14'] .fc-event")).to_have_count(0)
 
 
+def test_an_all_day_event_over_several_days(page):
+    page.goto("/?view=dayGridMonth&date=2031-01-01")
+    no_alarm(page)
+    page.click("#openAdd")
+    page.fill("#evTitle", "Ski trip")
+    page.fill("#evStart", "2031-01-07T10:00")
+    page.check("#evAllDay")
+    expect(page.locator("#evEndLabel")).to_have_text("Last day (optional)")
+    page.fill("#evEnd", "2031-01-06")
+    page.click("#evSubmit")
+    expect(page.locator("#evMsg")).to_contain_text("before the first one")
+    page.fill("#evEnd", "2031-01-09")
+    page.click("#evSubmit")
+    trip = page.locator(".fc-event", has_text="Ski trip")
+    expect(trip).to_have_count(1)
+    trip.click()
+    expect(page.locator("#evdBody")).to_contain_text("Jan 7, 2031 to Thu, Jan 9, 2031")
+    page.locator("#evdActions button", has_text="Edit").click()
+    expect(page.locator("#evEnd")).to_have_value("2031-01-09")
+    page.uncheck("#evAllDay")
+    expect(page.locator("#evEnd")).to_have_value("2031-01-09T17:00")
+    page.check("#evAllDay")
+    expect(page.locator("#evEnd")).to_have_value("2031-01-09")
+    page.keyboard.press("Escape")
+
+
+def test_a_slow_save_does_not_close_the_next_form(page):
+    page.goto("/?view=dayGridMonth&date=2032-01-01")
+    no_alarm(page)
+    held = []
+    page.route("**/api/local-events", lambda route: held.append(route))
+    page.click("#openAdd")
+    page.fill("#evTitle", "First")
+    page.fill("#evStart", "2032-01-07T10:00")
+    page.click("#evSubmit")
+    page.wait_for_timeout(200)
+    page.keyboard.press("Escape")
+    page.click("#openAdd")
+    page.fill("#evTitle", "Second")
+    held[0].continue_()
+    expect(page.locator(".fc-event", has_text="First")).to_have_count(1)
+    expect(page.locator("#addDialog")).to_be_visible()
+    expect(page.locator("#evTitle")).to_have_value("Second")
+    expect(page.locator("#evSubmit")).to_be_enabled()
+
+
+def test_escape_keeps_a_late_search_answer_away(page, server):
+    call(server, "POST", "/api/local-events", {"title": "Zebra day", "start": "2032-02-03", "all_day": True})
+    page.goto("/")
+    no_alarm(page)
+    held = []
+    page.route("**/api/search*", lambda route: held.append(route))
+    page.fill("#searchInput", "zebra")
+    page.wait_for_timeout(600)
+    page.keyboard.press("Escape")
+    held[0].continue_()
+    page.wait_for_timeout(400)
+    expect(page.locator("#searchResults")).to_be_hidden()
+
+
 def test_an_urgent_event_gets_its_mark_and_can_be_made_routine(page):
     page.goto("/?view=dayGridMonth&date=2030-03-01")
     no_alarm(page)

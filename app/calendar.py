@@ -78,7 +78,7 @@ def export_ics(member: Optional[int] = None, download: bool = False, key: str = 
             first, end = first + shift, (end + shift if end else None)
         if r["all_day"]:
             ev.add("dtstart", first.date())
-            ev.add("dtend", first.date() + timedelta(days=1))
+            ev.add("dtend", end.date() if end else first.date() + timedelta(days=1))
         else:
             ev.add("dtstart", first)   # "floating" local time, like the app itself
             if end:
