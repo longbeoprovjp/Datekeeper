@@ -331,7 +331,8 @@ def dashboard_summary(events_n: int = 3, food_n: int = 3, days: int = 60):
         priority = props.get("priority") or "normal"
         if priority != "high":
             continue
-        upcoming.append({"title": ev["title"], "start": ev["start"], "allDay": bool(ev.get("allDay")),
+        begins = today.isoformat() if ev.get("allDay") and st.date() < today else ev["start"]   # already running: "today", not "3 days ago"
+        upcoming.append({"title": ev["title"], "start": begins, "allDay": bool(ev.get("allDay")),
                          "source": props.get("source"), "color": ev.get("color"), "priority": priority,
                          "sort": st})
     upcoming.sort(key=lambda e: (e["sort"], e["title"].casefold()))

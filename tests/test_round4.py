@@ -47,7 +47,7 @@ def test_a_repeating_all_day_event_keeps_its_length(client):
 
 def test_the_home_dashboard_shows_it_until_its_last_day(client):
     add(client, start=d(-3), end=d(1), priority="high")
-    assert [e["title"] for e in client.get("/api/dashboard").json()["events"]] == ["Winter break"]
+    assert [(e["title"], e["start"]) for e in client.get("/api/dashboard").json()["events"]] == [("Winter break", d(0))]
 
 
 def test_changing_one_time_twice_makes_one_event(client):
