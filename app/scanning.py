@@ -126,9 +126,13 @@ async def barcode_lookup(code: str, refresh: bool = False):
                     "source": "off" if found else "none", "fetched_at": now.isoformat()}
             with closing(db()) as c:
                 c.execute(
-                    "INSERT OR REPLACE INTO barcodes (code,name,brand,quantity,category,image,source,fetched_at) "
-                    "VALUES (:code,:name,:brand,:quantity,:category,:image,:source,:fetched_at)", info)
+                    "INSERT INTO barcodes (code,name,brand,quantity,category,image,source,fetched_at) "
+                    "VALUES (:code,:name,:brand,:quantity,:category,:image,:source,:fetched_at) "
+                    "ON CONFLICT(code) DO UPDATE SET name=excluded.name,brand=excluded.brand,"
+                    "quantity=excluded.quantity,category=excluded.category,image=excluded.image,"
+                    "source=excluded.source,fetched_at=excluded.fetched_at WHERE barcodes.source != 'user'", info)
                 c.commit()
+                info = dict(c.execute("SELECT * FROM barcodes WHERE code=?", (code,)).fetchone())
     info = info or {"code": code, "name": "", "brand": "", "quantity": "", "category": "", "image": "", "source": "none"}
     with closing(db()) as c:
         suggest = _food_suggestion(c, info["name"], info["category"])

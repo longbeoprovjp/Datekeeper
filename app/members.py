@@ -43,6 +43,7 @@ def add_member(m: MemberIn):
     if not name:
         raise HTTPException(400, "Name is required")
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         if c.execute("SELECT 1 FROM members WHERE name=? COLLATE NOCASE", (name,)).fetchone():
             raise HTTPException(400, "That name already exists")
         cur = c.execute("INSERT INTO members (name) VALUES (?)", (name,))
@@ -68,6 +69,7 @@ def rename_member(member_id: int, m: MemberIn):
     if not name:
         raise HTTPException(400, "Name is required")
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         if not c.execute("SELECT 1 FROM members WHERE id=?", (member_id,)).fetchone():
             raise HTTPException(404, "no such account")
         if c.execute(

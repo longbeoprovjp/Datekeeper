@@ -258,6 +258,23 @@ def add_food(server, name, days=2, **kw):
     return call(server, "POST", "/api/food", {"name": name, "shelf_days": days, **kw})["id"]
 
 
+def test_a_new_export_link_keeps_the_chosen_person(page, server):
+    member = call(server, "POST", "/api/members", {"name": "Export Test"})["id"]
+    try:
+        page.goto("/")
+        no_alarm(page)
+        page.evaluate("id => { $('account').value = id; }", str(member))
+        page.evaluate("$('menuExport').onclick()")
+        expect(page.locator("#exportUrl")).to_have_value(re.compile(rf"&member={member}$"))
+        old = page.input_value("#exportUrl")
+        page.evaluate("window.confirmBox = async () => true; $('exportReset').onclick()")
+        expect(page.locator("#exportMsg")).to_contain_text("New link made")
+        assert page.input_value("#exportUrl") != old
+        assert page.input_value("#exportUrl").endswith(f"&member={member}")
+    finally:
+        call(server, "DELETE", f"/api/members/{member}")
+
+
 def test_used_up_then_onto_the_shopping_list_then_ticked_by_buying_it(page, server):
     add_food(server, "Milk", 1, category="Dairy")
     add_food(server, "Bread", 3)
@@ -336,6 +353,33 @@ def test_scan_page_shows_the_shopping_list(page, server):
 
 
 # ---------- password ----------
+
+PIXEL = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf"
+                      "c0000003010100c9fe92ef0000000049454e44ae426082")
+
+
+def test_a_slow_photo_answer_does_not_land_on_the_next_food(page):
+    waiting = []
+    page.route("**/api/food/read-date**", lambda r: waiting.append(r) if r.request.method == "POST"
+               else r.fulfill(json={"available": True}))
+    page.goto("/scan")
+    page.evaluate("showItem(null)")
+    page.set_input_files("#photoInput", {"name": "milk.png", "mimeType": "image/png", "buffer": PIXEL})
+    expect(page.locator("#dateMsg")).to_contain_text("Reading the date")
+    for _ in range(50):
+        if waiting:
+            break
+        page.wait_for_timeout(50)
+    page.click("#cancelBtn")
+    page.evaluate("showItem(null)")
+    before = page.input_value("#fExp")
+    waiting[0].fulfill(json={"dates": [{"date": "2031-01-02", "text": "EXP", "label": "expiry", "precision": "day", "order": None}],
+                             "lines": ["EXP"], "cleaned": ""})
+    page.wait_for_timeout(300)
+    assert page.input_value("#fExp") == before
+    assert page.locator("#dateChoices button").count() == 0
+    expect(page.locator("#photoBtn")).to_be_enabled()
+
 
 def test_password_sign_in(page, browser, server):
     page.goto("/")

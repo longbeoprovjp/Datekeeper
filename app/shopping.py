@@ -114,6 +114,7 @@ def add_shopping_many(body: ShopNames):
 @router.patch("/api/shopping/{item_id}")
 def change_shopping(item_id: int, body: ShopPatch):
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT * FROM shopping WHERE id=?", (item_id,)).fetchone()
         if not r:
             raise HTTPException(404, "no such item")

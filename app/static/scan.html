@@ -218,7 +218,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
-const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const addDays = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
 
 function signIn() { location.href = '/login?next=/scan'; }
@@ -496,6 +496,7 @@ let datePhoto = null;      // { img, url } of the original photo, full resolutio
 let cleanedUrl = '';       // the cleaned-up version from the server (easier to read for people too)
 let showingClean = true;
 let selPart = null;        // the box dragged around the date, as fractions of the photo
+let photoRun = 0;          // goes up with every new photo or food: a slow answer for an old one is dropped
 
 function clearDateResults() {
   msg($('dateMsg'), '');
@@ -504,10 +505,12 @@ function clearDateResults() {
 }
 
 function clearPhoto() {
+  photoRun++;
   clearDateResults();
   if (datePhoto) URL.revokeObjectURL(datePhoto.url);
   datePhoto = null; cleanedUrl = ''; selPart = null;
   $('photoPanel').hidden = true; $('sel').hidden = true; $('picRead').disabled = true;
+  $('photoBtn').disabled = false;
 }
 
 function pickDate(c, chip) {
@@ -552,16 +555,21 @@ function showDates(body, fromPart) {
 }
 
 async function readDate(part) {
+  const run = photoRun;
   $('photoBtn').disabled = $('picRead').disabled = true;
   msg($('dateMsg'), part ? 'Reading the selected part...' : 'Reading the date...', 'ok');
   try {
     const blob = part ? await toJpeg(datePhoto.img, part, 1600, 1200) : await toJpeg(datePhoto.img);
+    if (run !== photoRun) return;
     const body = await postPhoto('/food/read-date?order=' + (storeGet('scan.order') || 'MDY'), blob);
+    if (run !== photoRun) return;
     if (!part && body.cleaned) { cleanedUrl = body.cleaned; showPic(true); }
     showDates(body, !!part);
   } catch (e) {
+    if (run !== photoRun) return;
     msg($('dateMsg'), 'Couldn\'t read the photo: ' + e.message, 'bad');
   } finally {
+    if (run !== photoRun) return;
     $('photoBtn').disabled = false;
     $('picRead').disabled = !selPart;
   }
@@ -581,7 +589,11 @@ $('photoInput').onchange = async () => {
   $('photoInput').value = '';
   if (!file) return;
   clearPhoto();
-  try { datePhoto = await loadPhoto(file); } catch (e) { msg($('dateMsg'), e.message, 'bad'); return; }
+  const run = photoRun;
+  let photo;
+  try { photo = await loadPhoto(file); } catch (e) { if (run === photoRun) msg($('dateMsg'), e.message, 'bad'); return; }
+  if (run !== photoRun) { URL.revokeObjectURL(photo.url); return; }
+  datePhoto = photo;
   showPic(false);
   readDate(null);
 };

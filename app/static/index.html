@@ -2176,7 +2176,8 @@ $('exportCopy').onclick = async () => {
 };
 $('exportReset').onclick = async () => {
   if (!await confirmBox({ title: 'Make a new link?', text: 'Calendar apps using the old link will stop getting updates until you give them the new one.', yes: 'Make new link' })) return;
-  try { $('exportUrl').value = location.origin + (await api('/api/export/link/reset', { method: 'POST' })).path; $('exportMsg').className = 'msg ok'; $('exportMsg').textContent = 'New link made. The old one no longer works.'; }
+  const m = $('account').value;
+  try { $('exportUrl').value = location.origin + (await api('/api/export/link/reset', { method: 'POST' })).path + (m ? `&member=${encodeURIComponent(m)}` : ''); $('exportMsg').className = 'msg ok'; $('exportMsg').textContent = 'New link made. The old one no longer works.'; }
   catch (err) { $('exportMsg').className = 'msg'; $('exportMsg').textContent = err.message; }
 };
 

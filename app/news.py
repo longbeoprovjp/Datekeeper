@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.members import _visible
-from app.store import db, set_setting
+from app.store import db
 
 
 router = APIRouter()
@@ -84,7 +84,10 @@ class SeenIn(BaseModel):
 def news_seen(body: SeenIn):
     upto = min(body.upto[:40], _now())
     with closing(db()) as c:
-        old = (c.execute("SELECT value FROM settings WHERE key='news_seen'").fetchone() or [""])[0]
-    if upto > old:
-        set_setting("news_seen", upto)
+        c.execute(
+            "INSERT INTO settings (key,value) VALUES ('news_seen',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE excluded.value > settings.value",
+            (upto,),
+        )
+        c.commit()
     return {"ok": True}
