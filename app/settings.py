@@ -11,8 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from app import store, themes
-from app.store import public_settings, set_setting
-from app.util import HEX_RE, IMAGE_TYPES, STATIC
+from app.store import public_settings, set_setting, set_settings
+from app.util import HEX_RE, IMAGE_TYPES, STATIC, image_matches
 
 
 router = APIRouter()
@@ -39,31 +39,33 @@ def read_settings():
 
 @router.put("/api/settings")
 def update_settings(body: SettingsIn):
+    values = {}
     if body.accent is not None:
         if not HEX_RE.fullmatch(body.accent):
             raise HTTPException(400, "accent must be #rrggbb")
-        set_setting("accent", body.accent.lower())
+        values["accent"] = body.accent.lower()
     if body.theme is not None:
         if body.theme not in ("auto", "light", "dark"):
             raise HTTPException(400, "theme must be auto, light or dark")
-        set_setting("theme", body.theme)
+        values["theme"] = body.theme
     if body.panel_opacity is not None:
-        set_setting("panel_opacity", str(min(1.0, max(0.3, body.panel_opacity))))
+        values["panel_opacity"] = str(min(1.0, max(0.3, body.panel_opacity)))
     if body.food_alarm_on is not None:
-        set_setting("food_alarm_on", "1" if body.food_alarm_on else "0")
+        values["food_alarm_on"] = "1" if body.food_alarm_on else "0"
     if body.food_alarm_time is not None:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", body.food_alarm_time):
             raise HTTPException(400, "alarm time must look like 06:00")
-        set_setting("food_alarm_time", body.food_alarm_time)
+        values["food_alarm_time"] = body.food_alarm_time
     if body.food_alarm_pct is not None:
-        set_setting("food_alarm_pct", str(min(50, max(5, body.food_alarm_pct))))
+        values["food_alarm_pct"] = str(min(50, max(5, body.food_alarm_pct)))
     if body.food_overlay is not None:
-        set_setting("food_overlay", "1" if body.food_overlay else "0")
+        values["food_overlay"] = "1" if body.food_overlay else "0"
     if body.app_name is not None:
         name = " ".join(body.app_name.split())
         if not 1 <= len(name) <= 40:
             raise HTTPException(400, "The name must be 1 to 40 characters")
-        set_setting("app_name", name)
+        values["app_name"] = name
+    set_settings(values)
     return public_settings()
 
 
@@ -93,10 +95,9 @@ async def _read_image(file, limit):
     data = await file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(413, f"Image too large (max {limit // (1024 * 1024)} MB)")
-    ext, magic = kind
-    if not data.startswith(magic):
+    if not image_matches(data, file.content_type):
         raise HTTPException(400, "File contents don't look like that image type")
-    return ext, data
+    return kind[0], data
 
 
 @router.post("/api/background")

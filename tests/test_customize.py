@@ -50,3 +50,11 @@ def test_phone_background_is_separate_from_the_computer_one(client):
     assert client.get("/api/background").status_code == 404
     assert client.delete("/api/background?slot=mobile").json()["bg_mobile"] == ""
     assert client.get("/api/background?slot=nope").status_code == 400
+
+
+def test_background_webp_must_really_be_webp(client):
+    webp = b"RIFF\x24\0\0\0WEBPVP8 " + b"\0" * 32
+    wav = b"RIFF\x24\0\0\0WAVEfmt " + b"\0" * 32
+    assert client.post("/api/background", files={"file": ("bg", wav, "image/webp")}).status_code == 400
+    assert client.post("/api/background", files={"file": ("bg", webp, "image/webp")}).json()["bg"]
+    assert client.get("/api/background").content == webp

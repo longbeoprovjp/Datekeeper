@@ -112,12 +112,19 @@ def export_ics(member: Optional[int] = None, download: bool = False, key: str = 
 
 # ---------- search ----------
 
+def _local(s):
+    """An ISO time as this server's local time, without its zone (Canvas sends UTC)."""
+    if isinstance(s, str) and s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    d = datetime.fromisoformat(s)
+    return d.astimezone().replace(tzinfo=None) if d.tzinfo else d
+
+
 def _sort_dt(s):
     try:
-        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except (ValueError, AttributeError):
+        return _local(s)
+    except (ValueError, TypeError):
         return datetime.min
-    return d.astimezone().replace(tzinfo=None) if d.tzinfo else d
 
 
 @router.get("/api/search")
@@ -274,8 +281,8 @@ def _week(today):
     seen = set()
     for ev in events(start=start.isoformat(), end=(start + timedelta(days=7)).isoformat()):
         try:
-            st = datetime.fromisoformat(ev["start"]).replace(tzinfo=None)
-            en = datetime.fromisoformat(ev["end"]).replace(tzinfo=None) if ev.get("end") else None
+            st = _local(ev["start"])
+            en = _local(ev["end"]) if ev.get("end") else None
         except (TypeError, ValueError):
             continue
         if (ev["title"], ev["start"]) in seen:
@@ -310,11 +317,10 @@ def dashboard_summary(events_n: int = 3, food_n: int = 3, days: int = 60):
     upcoming = []
     for ev in events(start=start.isoformat(), end=(start + timedelta(days=days)).isoformat()):
         try:
-            st = datetime.fromisoformat(ev["start"])
-            en = datetime.fromisoformat(ev["end"]) if ev.get("end") else None
+            st = _local(ev["start"])
+            en = _local(ev["end"]) if ev.get("end") else None
         except (TypeError, ValueError):
             continue
-        st, en = st.replace(tzinfo=None), en.replace(tzinfo=None) if en else None
         if ev.get("allDay"):
             last_day = (en.date() - timedelta(days=1)) if en and en.date() > st.date() else st.date()
             if last_day < today:
@@ -331,14 +337,14 @@ def dashboard_summary(events_n: int = 3, food_n: int = 3, days: int = 60):
     upcoming.sort(key=lambda e: (e["sort"], e["title"].casefold()))
     seen, next_events = set(), []
     for e in upcoming:
+        if len(next_events) >= events_n:
+            break
         k = (e["title"], e["start"])
         if k in seen:
             continue
         seen.add(k)
         e.pop("sort")
         next_events.append(e)
-        if len(next_events) >= events_n:
-            break
     pct = _food_pct()
     with closing(db()) as c:
         rows = c.execute("SELECT * FROM foods WHERE status='active'").fetchall()

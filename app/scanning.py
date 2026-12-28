@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from app import dates, ocr, recognize
 from app.store import db
-from app.util import IMAGE_TYPES, _norm
+from app.util import _norm, looks_like_image
 
 
 router = APIRouter()
@@ -162,7 +162,7 @@ def _photo(file):
     data = file.file.read(MAX_PHOTO_BYTES + 1)
     if len(data) > MAX_PHOTO_BYTES:
         raise HTTPException(413, "That photo is too big (15 MB at most)")
-    if not any(data.startswith(magic) for _, magic in IMAGE_TYPES.values()):
+    if not looks_like_image(data):
         raise HTTPException(400, "Send a JPEG, PNG, WebP or GIF picture")
     try:
         return ocr.open_image(data)

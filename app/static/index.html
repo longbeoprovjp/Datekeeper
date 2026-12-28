@@ -555,6 +555,8 @@ if (location.search.includes('debug=1')) {
   .news-item b { display:block; overflow-wrap:anywhere; }
   .news-item.unread b::before { content:""; display:inline-block; width:8px; height:8px; margin:0 7px 1px 0; border-radius:50%; background:var(--accent); }
 
+  #quickAdd { display:none; }   /* phones only, below */
+
   /* ===== phones & small windows ===== */
   @media (max-width:800px) {
     body { padding:10px; gap:10px; }
@@ -569,6 +571,12 @@ if (location.search.includes('debug=1')) {
     #side.collapsed { transform:translateX(-105%); box-shadow:none; visibility:hidden; transition:transform .2s ease, visibility 0s .2s; }
     #sideScrim { display:block; position:fixed; inset:0; z-index:55; background:rgba(15,10,5,.35); }
     #side.collapsed + #sideScrim { display:none; }
+    /* the add button of the side window, always in reach of the thumb */
+    #quickAdd { display:grid; place-items:center; position:fixed; right:16px; bottom:max(16px, env(safe-area-inset-bottom)); z-index:40;
+            width:56px; height:56px; padding:0; border-radius:50%; box-shadow:var(--shadow-lg); }
+    #quickAdd svg.i { width:24px; height:24px; }
+    html[data-selecting] #quickAdd, html[data-food-selecting] #quickAdd { display:none; }
+    body { padding-bottom:88px; }
     .fc .fc-toolbar.fc-header-toolbar { display:grid; grid-template-columns:auto 1fr; }
     .fc .fc-toolbar-chunk:nth-child(2) { grid-column:1 / -1; grid-row:1; }
     .fc .fc-toolbar-chunk:nth-child(3) { justify-self:end; }
@@ -604,6 +612,23 @@ if (location.search.includes('debug=1')) {
     .modes button { padding:5px 10px; }
   }
   @media (prefers-reduced-motion: reduce) { #side, #side.collapsed { transition:none; } }
+  /* fingers: controls at least 44px, and 16px text in inputs so iPhones don't zoom in */
+  @media (pointer:coarse) {
+    button, .modes button, .tabs button, .food-tabs button, .src button, .member button,
+    .group-head button, .crow > button, .cs-row button, .toast button, .fc .fc-button,
+    select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]) { min-height:44px; }
+    button.icon { width:44px; height:44px; }
+    .fc .fc-button { min-width:44px; display:inline-flex; align-items:center; justify-content:center; }
+    .shop-x, .src button, .dlg-head button, .pw > button.eye { min-width:44px; }
+    .dlg-head button, .pw > button.eye { width:44px; height:44px; }
+    select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]) { font-size:16px; }
+    .ag-item { min-height:44px; align-items:center; }
+    .seg span { min-height:44px; display:flex; align-items:center; justify-content:center; }
+    .src input[type=color], input[type=color] { width:44px; height:44px; }
+    input[type=checkbox] { width:22px; height:22px; }
+    button.linkish { min-height:0; position:relative; }
+    button.linkish::after { content:""; position:absolute; inset:-14px -10px; }
+  }
 </style>
 </head>
 <body>
@@ -681,6 +706,7 @@ if (location.search.includes('debug=1')) {
     </section>
   </aside>
   <div id="sideScrim" aria-hidden="true"></div>
+  <button type="button" id="quickAdd" class="primary" aria-label="Add new"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 
   <main class="panel cal-only"><div id="cal"></div></main>
   <div id="selBar" class="sel-bar cal-only" role="toolbar" aria-label="Selected events" hidden>
@@ -776,7 +802,7 @@ if (location.search.includes('debug=1')) {
     </div>
     <label for="evTag">Tag (optional)</label>
     <input id="evTag" maxlength="40" list="tagList" placeholder="e.g. School, Groceries, Health" autocomplete="off">
-    <label for="evMember">For</label>
+    <label for="evMember">Person</label>
     <select id="evMember"><option value="">Everyone</option></select>
     <label class="check"><input type="checkbox" id="evAllDay"> All day</label>
     <label for="evStart">Starts</label>
@@ -830,7 +856,7 @@ if (location.search.includes('debug=1')) {
     </div>
     <label for="feedTag">Tag (optional)</label>
     <input id="feedTag" maxlength="40" list="tagList" placeholder="e.g. School" autocomplete="off">
-    <label for="feedMember">For</label>
+    <label for="feedMember">Person</label>
     <select id="feedMember"><option value="">Everyone</option></select>
     <label for="feedColor">Color</label>
     <input id="feedColor" type="color" value="#e88426">
@@ -967,7 +993,7 @@ if (location.search.includes('debug=1')) {
       <label for="fdNewType">New type name</label>
       <input id="fdNewType" maxlength="40" placeholder="e.g. Spices">
     </div>
-    <label for="fdMember">For</label>
+    <label for="fdMember">Person</label>
     <select id="fdMember"><option value="">Everyone</option></select>
     <label for="fdBought">Bought on</label>
     <input id="fdBought" type="date" required>
@@ -1200,6 +1226,13 @@ async function api(path, opts) {
   return r.json();
 }
 const send = (method, body) => ({ method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+async function busy(btn, label, fn) {
+  if (btn.disabled) return;
+  const nodes = [...btn.childNodes];
+  btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = label;
+  try { return await fn(); }
+  finally { btn.replaceChildren(...nodes); btn.removeAttribute('aria-busy'); btn.disabled = false; }
+}
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -1740,7 +1773,7 @@ function openAdd(tab) {
   if (!$('addDialog').open) $('addDialog').showModal();
   (tab === 'feed' ? $('feedName') : $('evTitle')).focus();
 }
-$('openAdd').onclick = () => (mode === 'food' ? openFoodAdd() : openAdd('event'));
+$('openAdd').onclick = $('quickAdd').onclick = () => (mode === 'food' ? openFoodAdd() : openAdd('event'));
 $('closeAdd').onclick = $('evCancel').onclick = $('feedCancel').onclick = () => $('addDialog').close();
 $('addDialog').addEventListener('close', () => { editingId = null; });
 
@@ -1814,6 +1847,7 @@ function startEdit(e) {
 
 $('evForm').onsubmit = async e => {
   e.preventDefault();
+  if ($('evSubmit').disabled) return;
   const onDays = $('evRepeat').value === 'days';
   const days = onDays ? dayBoxes().filter(b => b.checked).map(b => Number(b.value)) : null;
   if (onDays && !days.length) { $('evMsg').textContent = 'Pick at least one day of the week.'; return; }
@@ -1826,40 +1860,58 @@ $('evForm').onsubmit = async e => {
     remind: $('evRemind').value === '' ? null : Number($('evRemind').value),
     priority: document.querySelector('input[name=evPriority]:checked').value,
   };
+  let scope = 'all';
+  if (editingId && editingEvent && editingEvent.repeat) {   // ask which times the change is for
+    scope = await askScope('Save changes', 'This event repeats. Which times should change?', 'Save');
+    if (!scope || $('evSubmit').disabled) return;
+  }
+  const occ = editingEvent && editingEvent.occurrence ? `&occurrence=${editingEvent.occurrence}` : '';
+  $('evMsg').textContent = '';
   try {
-    if (editingId) {
-      let scope = 'all';
-      if (editingEvent && editingEvent.repeat) {   // ask which times the change is for
-        scope = await askScope('Save changes', 'This event repeats. Which times should change?', 'Save');
-        if (!scope) return;
-      }
-      const occ = editingEvent && editingEvent.occurrence ? `&occurrence=${editingEvent.occurrence}` : '';
-      await api(`/api/local-events/${editingId}?scope=${scope}${occ}`, send('PUT', body));
-    }
-    else await api('/api/local-events', send('POST', body));
-    $('addDialog').close();
-    await loadMeta(); cal.refetchEvents(); runSearch();
-  } catch (err) { $('evMsg').textContent = err.message; }
+    await busy($('evSubmit'), 'Saving…', () => editingId
+      ? api(`/api/local-events/${editingId}?scope=${scope}${occ}`, send('PUT', body))
+      : api('/api/local-events', send('POST', body)));
+  } catch (err) { $('evMsg').textContent = err.message; return; }
+  $('addDialog').close();
+  toast('Event saved.');
+  await loadMeta().catch(() => {}); cal.refetchEvents(); runSearch();
 };
 
 /* ---------- feeds ---------- */
 async function loadSources() {
-  const list = await api('/api/sources');
+  let list;
+  try { list = await api('/api/sources'); }
+  catch (err) {
+    const retry = document.createElement('button'); retry.className = 'linkish'; retry.type = 'button'; retry.textContent = 'Retry';
+    retry.onclick = loadSources;
+    $('sources').replaceChildren("Couldn't load your feeds. ", retry);
+    $('noSources').hidden = true;
+    return;
+  }
   sources = list; refreshFilter();
   const box = $('sources'); box.replaceChildren();
   $('noSources').hidden = list.length > 0;
   for (const s of list) {
     const d = document.createElement('div'); d.className = 'src';
     const color = document.createElement('input'); color.type = 'color'; color.value = s.color; color.title = 'Change color';
-    color.onchange = async () => { await api(`/api/sources/${s.id}`, send('PATCH', { color: color.value })); cal.refetchEvents(); };
+    color.setAttribute('aria-label', `Color of ${s.name}`);
+    color.onchange = async () => {
+      const value = color.value;
+      try { await api(`/api/sources/${s.id}`, send('PATCH', { color: value })); }
+      catch (err) { color.value = s.color; toast(err.message); return; }
+      s.color = value; cal.refetchEvents();
+    };
     const name = document.createElement('span'); name.textContent = s.name + (s.tag ? `  · ${s.tag}` : '');
     const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove feed';
+    del.setAttribute('aria-label', `Remove ${s.name}`);
     del.onclick = async () => {
       const what = s.kind === 'canvas'
         ? 'Its events will disappear from the calendar and the saved access token will be deleted from this server. You can add it again later with a token.'
         : 'Its events will disappear from the calendar. You can add it again later.';
       if (!await confirmBox({ title: `Remove "${s.name}"?`, text: what, yes: 'Yes, remove' })) return;
-      await api(`/api/sources/${s.id}`, { method: 'DELETE' }); refresh();
+      try { await api(`/api/sources/${s.id}`, { method: 'DELETE' }); }
+      catch (err) { toast(err.message); return; }
+      refresh();
     };
     d.append(color, name, del); box.appendChild(d);
     if (s.last_error) { const er = document.createElement('div'); er.className = 'err'; er.textContent = 'Sync error: ' + s.last_error; box.appendChild(er); }
@@ -1935,16 +1987,27 @@ $('feedKind').onchange = () => {
 };
 $('feedForm').onsubmit = async e => {
   e.preventDefault();
+  const btn = e.submitter || $('feedForm').querySelector('button[type=submit]');
+  if (btn.disabled) return;
+  $('feedMsg').textContent = '';
   try {
-    await api('/api/sources', send('POST', {
+    await busy(btn, 'Adding…', () => api('/api/sources', send('POST', {
       name: $('feedName').value, url: $('feedUrl').value, color: $('feedColor').value, kind: $('feedKind').value,
       token: $('feedToken').value || null, tag: $('feedTag').value.trim() || null,
       member_id: $('feedMember').value ? Number($('feedMember').value) : null,
-    }));
-    $('addDialog').close(); refresh();
-  } catch (err) { $('feedMsg').textContent = err.message; }
+    })));
+  } catch (err) { $('feedMsg').textContent = err.message; return; }
+  $('addDialog').close(); toast('Feed added.'); refresh();
 };
-$('sync').onclick = async () => { $('sync').disabled = true; try { await api('/api/sync', { method: 'POST' }); } finally { $('sync').disabled = false; } refresh(); };
+$('sync').onclick = async () => {
+  if ($('sync').disabled) return;
+  try {
+    await busy($('sync'), 'Syncing…', () => api('/api/sync', { method: 'POST' }));
+    const failed = (await api('/api/sources')).filter(s => s.last_error).length;   // the sync itself also answers OK when a feed failed
+    toast(failed ? `${failed} feed${failed === 1 ? '' : 's'} couldn't be synced. See Calendars for why.` : 'Calendars synced.');
+  } catch (err) { toast("Couldn't sync: " + err.message, { label: 'Retry', run: () => $('sync').click() }); }
+  refresh();
+};
 
 /* ---------- reminders before your events ---------- */
 let remindShown = [];   // the reminders in the open pop-up

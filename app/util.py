@@ -16,6 +16,21 @@ IMAGE_TYPES = {
     "image/webp": ("webp", b"RIFF"),
     "image/gif": ("gif", b"GIF8"),
 }
+
+
+def image_matches(data, content_type):
+    """Whether data starts like an image of that type. WebP also needs 'WEBP' at bytes 8-11,
+    because WAV and AVI files start with 'RIFF' too."""
+    kind = IMAGE_TYPES.get(content_type)
+    if not kind or not data.startswith(kind[1]):
+        return False
+    return content_type != "image/webp" or data[8:12] == b"WEBP"
+
+
+def looks_like_image(data):
+    return any(image_matches(data, t) for t in IMAGE_TYPES)
+
+
 def _norm(s):
     """Lowercase and strip accents so 'me' finds 'Mẹ' and 'dau' finds 'Đậu'."""
     s = unicodedata.normalize("NFKD", (s or "").replace("đ", "d").replace("Đ", "D"))

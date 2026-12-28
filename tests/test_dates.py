@@ -119,6 +119,21 @@ def test_rejects_things_that_are_not_pictures(client, monkeypatch):
     assert r.status_code == 400
 
 
+WEBP = b"RIFF\x24\0\0\0WEBPVP8 " + b"\0" * 32
+WAV = b"RIFF\x24\0\0\0WAVEfmt " + b"\0" * 32
+
+
+def test_photo_check_refuses_wav_but_takes_webp(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    monkeypatch.setattr(ocr, "open_image", lambda data: "opened")
+    photo = lambda data: scanning._photo(SimpleNamespace(file=BytesIO(data)))  # noqa: E731
+    assert photo(WEBP) == "opened"
+    with pytest.raises(HTTPException) as e:
+        photo(WAV)
+    assert e.value.status_code == 400
+
+
 def test_too_big(client, monkeypatch):
     pytest.importorskip("PIL")
     monkeypatch.setattr(ocr, "available", lambda: True)

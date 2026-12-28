@@ -49,6 +49,7 @@ function setMode(m) {
   $('modeCal').setAttribute('aria-selected', String(mode === 'calendar'));
   $('modeFood').setAttribute('aria-selected', String(mode === 'food'));
   $('openAdd').querySelector('span').textContent = mode === 'food' ? 'Add food' : 'Add new';
+  $('quickAdd').setAttribute('aria-label', mode === 'food' ? 'Add food' : 'Add new');
   $('searchInput').value = ''; foodQuery = ''; hideResults();
   applySettings();            // food mode uses its own (green) accent
   syncSearchMode();
@@ -127,7 +128,11 @@ function renderFoodList() {
   for (const k of ['expired', 'soon', 'fresh']) sum.append(h('span', `pill ${k}`, `${FOOD_STATE_LABEL[k]} ${counts[k]}`));
   if (!foodItems.length) {
     const filtered = foodQuery || $('foodType').value || $('foodWhere').value || ($('foodStatus').value || 'active') !== 'active';
-    box.append(h('div', 'muted', filtered ? 'Nothing matches this filter.' : 'No food yet. Press + Add food to start.'));
+    box.append(h('div', 'muted', filtered ? 'Nothing matches this filter.' : 'No food yet.'));
+    if (!filtered) {
+      const add = h('button', 'primary', 'Add food'); add.type = 'button'; add.style.marginTop = '10px'; add.onclick = () => openFoodAdd();
+      box.append(add);
+    }
     return;
   }
   for (const st of ['expired', 'soon', 'fresh', 'used', 'tossed']) {

@@ -138,7 +138,7 @@
     catch (e) { brandMsg(e.message); }
   });
   $('nameSave').onclick = async () => {
-    try { settings = await api('/api/settings', send('PUT', { app_name: $('appName').value })); applyBrand(); brandMsg('Name saved.', true); }
+    try { settings = await busy($('nameSave'), 'Saving…', () => api('/api/settings', send('PUT', { app_name: $('appName').value }))); applyBrand(); brandMsg('Name saved.', true); }
     catch (e) { brandMsg(e.message); }
   };
   $('appName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('nameSave').click(); } };

@@ -53,7 +53,7 @@ def _check_local(ev: LocalEventIn):
             start, end = ev.start, (ev.end or None)
             if end and datetime.fromisoformat(end) < s:
                 raise HTTPException(400, "End is before start")
-    except ValueError:
+    except (ValueError, TypeError):
         raise HTTPException(400, "Bad date/time")
     repeat = None if ev.repeat in (None, "", "none") else ev.repeat
     if repeat is not None and repeat not in REPEATS:
@@ -188,6 +188,8 @@ def _scope(r, scope, occurrence):
     first = date.fromisoformat(r["start"][:10])
     if day < first:
         raise HTTPException(400, "That's before the event starts")
+    if r["repeat_until"] and day > date.fromisoformat(r["repeat_until"]):
+        raise HTTPException(400, "That's after the event ended")
     if scope == "following" and day == first:
         return "all", day   # "this and following" from the very first time = all of them
     return scope, day
@@ -208,6 +210,7 @@ def update_local_event(event_id: int, ev: LocalEventIn, scope: str = "all", occu
     the "following" times, or "all" of them; occurrence is the day of the time you opened (YYYY-MM-DD)."""
     d = _check_local(ev)
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")   # lock before reading the series so skipped dates aren't lost
         member = check_member(c, ev.member_id)
         r = _local_row(c, event_id)
         scope, day = _scope(r, scope, occurrence)
@@ -261,6 +264,7 @@ def _add_skip(c, r, day):
 def delete_local_event(event_id: int, scope: str = "all", occurrence: Optional[str] = None):
     """Delete one of your events; for a repeating one, just "this" time, this and the "following" times, or "all"."""
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")   # lock before reading the series so skipped dates aren't lost
         r = c.execute("SELECT * FROM local_events WHERE id=?", (event_id,)).fetchone()
         if r is None:
             return {"ok": True}

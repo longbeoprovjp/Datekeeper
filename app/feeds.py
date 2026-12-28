@@ -69,7 +69,7 @@ async def _canvas_get_all(client, base, path, params):
 async def sync_canvas(source_id: int, base: str, token: str):
     """Pull every course (active AND concluded) and its assignments from the Canvas API."""
     base = base.rstrip("/")
-    unreadable = 0
+    unreadable = set()
     items = []
     try:
         async with httpx.AsyncClient(
@@ -86,7 +86,6 @@ async def sync_canvas(source_id: int, base: str, token: str):
             sem = asyncio.Semaphore(5)
 
             async def one(cid, course):
-                nonlocal unreadable
                 async with sem:
                     try:
                         rows = await _canvas_get_all(
@@ -94,7 +93,7 @@ async def sync_canvas(source_id: int, base: str, token: str):
                             [("per_page", "100"), ("include[]", "submission")],
                         )
                     except Exception:
-                        unreadable += 1
+                        unreadable.add(cid)
                         return
                 code = course.get("course_code") or course.get("name") or str(cid)
                 cname = course.get("name") or code
@@ -121,8 +120,18 @@ async def sync_canvas(source_id: int, base: str, token: str):
                     )
 
             await asyncio.gather(*(one(i, c) for i, c in courses.items()))
-        err = f"{unreadable} course(s) could not be read" if unreadable else None
+        err = f"{len(unreadable)} course(s) could not be read" if unreadable else None
         with closing(db()) as c:
+            if unreadable:
+                # Keep the last assignments for courses we couldn't read this time.
+                row = c.execute("SELECT items FROM sources WHERE id=?", (source_id,)).fetchone()
+                try:
+                    old = json.loads((row["items"] if row else None) or "[]")
+                except (ValueError, TypeError):
+                    old = []
+                prefixes = tuple(f"{cid}-" for cid in unreadable)
+                if isinstance(old, list):
+                    items.extend(it for it in old if isinstance(it, dict) and str(it.get("id", "")).startswith(prefixes))
             c.execute(
                 "UPDATE sources SET items=?, last_sync=?, last_error=? WHERE id=?",
                 (json.dumps(items), datetime.now(timezone.utc).isoformat(), err, source_id),

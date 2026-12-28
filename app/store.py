@@ -179,10 +179,14 @@ def public_settings():
 
 
 def set_setting(key, value):
+    set_settings({key: value})
+
+
+def set_settings(values):
     with closing(db()) as c:
-        c.execute(
+        c.executemany(
             "INSERT INTO settings (key,value) VALUES (?,?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, value),
+            values.items(),
         )
         c.commit()

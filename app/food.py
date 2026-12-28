@@ -404,7 +404,10 @@ def open_food(food_id: int, body: OpenIn):
             raise HTTPException(404, "no such food")
         if body.opened and not r["open_days"]:
             raise HTTPException(400, "Set 'use within N days after opening' (Edit) before marking it opened")
-        c.execute("UPDATE foods SET opened_on=? WHERE id=?", (date.today().isoformat() if body.opened else None, food_id))
+        if body.opened:
+            c.execute("UPDATE foods SET opened_on=COALESCE(opened_on, ?) WHERE id=?", (date.today().isoformat(), food_id))
+        else:
+            c.execute("UPDATE foods SET opened_on=NULL WHERE id=?", (food_id,))
         c.commit()
     return {"ok": True}
 
