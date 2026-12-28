@@ -174,8 +174,8 @@ def test_suggestions_ignore_stale_results():
     assert "suggestRun++" in reset
     suggest = js.split("async function suggestFor(fromName) {", 1)[1].split("\n}", 1)[0]
     assert suggest.index("const run = ++suggestRun;") < suggest.index("await api(")
-    assert suggest.index("await api(") < suggest.index("if (run !== suggestRun || foodEditing) return;")
-    assert suggest.index("if (run !== suggestRun || foodEditing) return;") < suggest.index("if (!s.from)")
+    assert suggest.index("await api(") < suggest.index("if (run !== suggestRun || foodEditing ||")
+    assert suggest.index("if (run !== suggestRun || foodEditing ||") < suggest.index("if (!s.from)")
     close = js.split("$('foodDialog').addEventListener('close',", 1)[1].split("});", 1)[0]
     assert "suggestRun++" in close
 

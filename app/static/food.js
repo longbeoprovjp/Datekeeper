@@ -10,12 +10,14 @@ let mode = 'calendar';        // 'calendar' | 'food'
 let foodItems = [];
 let foodTypes = [];
 let foodEditing = null;       // id of the item being edited, or null when adding
+let foodSaving = false;       // a save is on its way: a second tap does nothing
 let foodCal = null;           // the expiry calendar (created the first time it is shown)
 let foodQuery = '', foodBy = 'keyword';
 let foodLastEdited = 'days';  // which of "Expires on" / "lasts days" the user touched last
 let foodLoadSeq = 0;
 let suggestRun = 0;
 let alarmShownDay = null;
+let foodDay = null;           // the server's date at the last check: a new day redraws the list
 let foodSelecting = false;    // "Select" mode in the list: tapping an item ticks it
 const foodSel = new Map();    // id -> item
 
@@ -173,8 +175,10 @@ function afterFoodChange() {
 async function loadFoodTypes() {
   foodTypes = await api('/api/food/types');
   const opts = foodTypes.map(t => [t, t]);
+  const type = $('foodType').value;
   fillSelect($('foodType'), [['', 'All types'], ...opts], store.get('cal.ftypeFood', ''));
   store.set('cal.ftypeFood', $('foodType').value);
+  if (type !== $('foodType').value && mode === 'food') loadFood();
   fillSelect($('fdType'), [...opts, ['__new__', '+ New type...']], $('fdType').value || 'Other');
   $('foodTypeList').replaceChildren(...foodTypes.map(t => Object.assign(document.createElement('option'), { value: t })));
 }
@@ -365,16 +369,19 @@ function foodFormBody() {
 }
 
 async function submitFood(another) {
+  if (foodSaving) return;
   const body = foodFormBody();
   const msg = $('fdMsg'); msg.className = 'msg';
   if (!body.expires_on && body.shelf_days == null) { msg.textContent = 'Fill in an expiry date or how many days it lasts (one is enough).'; return; }
+  foodSaving = true;
+  $('fdSubmit').disabled = $('fdAnother').disabled = true;
   try {
     if (foodEditing) await api(`/api/food/${foodEditing}`, send('PUT', body));
     else {
       const r = await api('/api/food', send('POST', body));
       if (r.ticked && r.ticked.length) toast(`Ticked ${r.ticked.join(', ')} off the shopping list.`);
     }
-    await loadFoodTypes();
+    await loadFoodTypes().catch(() => {});
     if (another && !foodEditing) {
       // keep type, place, owner and bought date so a whole grocery haul goes in quickly
       for (const id of ['fdName', 'fdExpires', 'fdDays', 'fdOpenDays', 'fdNotes']) $(id).value = '';
@@ -383,6 +390,10 @@ async function submitFood(another) {
     } else $('foodDialog').close();
     afterFoodChange();
   } catch (err) { msg.textContent = err.message; }
+  finally {
+    foodSaving = false;
+    $('fdSubmit').disabled = $('fdAnother').disabled = false;
+  }
 }
 
 // "Expires on" and "lasts N days" are two ways to say the same thing; filling one fills the other
@@ -401,14 +412,15 @@ function syncDateFromDays() {
 async function suggestFor(fromName) {
   const run = ++suggestRun;
   if (foodEditing) return;
-  const cat = $('fdType').value === '__new__' ? '' : $('fdType').value;
+  const name = $('fdName').value, place = $('fdPlace').value, type = $('fdType').value;
+  const cat = type === '__new__' ? '' : type;
   let s;
-  try { s = await api(`/api/food/suggest?name=${enc($('fdName').value.trim())}&category=${enc(cat)}`); } catch { return; }
-  if (run !== suggestRun || foodEditing) return;
+  try { s = await api(`/api/food/suggest?name=${enc(name.trim())}&category=${enc(cat)}`); } catch { return; }
+  if (run !== suggestRun || foodEditing || $('fdName').value !== name) return;
   if (!s.from) return;
   if (fromName && s.from === 'name') {
-    if ([...$('fdType').options].some(o => o.value === s.category)) $('fdType').value = s.category;
-    if (s.place) $('fdPlace').value = s.place;
+    if ($('fdType').value === type && [...$('fdType').options].some(o => o.value === s.category)) $('fdType').value = s.category;
+    if ($('fdPlace').value === place && s.place) $('fdPlace').value = s.place;
   }
   if ($('fdDays').value === '' && $('fdExpires').value === '' && s.shelf_days != null) { $('fdDays').value = s.shelf_days; syncDateFromDays(); }
   if (!$('fdOpenDays').value && s.open_days) $('fdOpenDays').value = s.open_days;
@@ -446,8 +458,16 @@ const foodView = () => Object.keys(FOOD_VIEWS).find(k => !$(FOOD_VIEWS[k][1]).hi
 
 /* ---------- shopping list ---------- */
 let shopItems = [];
+let shopRun = 0, shopShown = 0;   // number of the newest request, and of the one on screen: older answers are dropped
 async function loadShopping() {
-  try { shopItems = await api('/api/shopping'); } catch (e) { $('shopList').textContent = e.message; return; }
+  const run = ++shopRun;
+  let items;
+  try { items = await api('/api/shopping'); } catch (e) {
+    if (run < shopShown) return; shopShown = run;
+    $('shopList').textContent = e.message; return;
+  }
+  if (run < shopShown) return; shopShown = run;
+  shopItems = items;
   renderShopping();
 }
 function renderShopping() {
@@ -482,7 +502,7 @@ function shopRow(it) {
   };
   const x = h('button', 'shop-x', '\u00d7'); x.type = 'button'; x.title = 'Remove'; x.setAttribute('aria-label', `Remove ${it.name}`);
   x.onclick = async () => {
-    await api(`/api/shopping/${it.id}`, { method: 'DELETE' }).catch(e => toast(e.message));
+    try { await api(`/api/shopping/${it.id}`, { method: 'DELETE' }); } catch (e) { toast(e.message); return; }
     loadShopping();
     toast(`Removed ${it.name}.`, { label: 'Undo', run: async () => { await api('/api/shopping', send('POST', { name: it.name, category: it.category, note: it.note })); loadShopping(); } });
   };
@@ -500,7 +520,12 @@ async function addToShopping(names) {
   if (foodView() === 'shop') loadShopping(); else refreshShopCount();
 }
 async function refreshShopCount() {
-  try { shopItems = await api('/api/shopping'); } catch { return; }
+  const run = ++shopRun;
+  let items;
+  try { items = await api('/api/shopping'); } catch { return; }
+  if (run < shopShown) return; shopShown = run;
+  shopItems = items;
+  if (foodView() === 'shop') { renderShopping(); return; }
   const n = shopItems.filter(i => !i.done).length;
   $('shopCount').textContent = n; $('shopCount').hidden = !n;
 }
@@ -673,6 +698,12 @@ async function refreshAlarm() {
   let a;
   try { a = await api('/api/food/alarm'); } catch { return; }
   $('foodBadge').textContent = a.items.length; $('foodBadge').hidden = !a.items.length;
+  const changed = foodDay !== null && foodDay !== a.today;
+  foodDay = a.today;
+  if (changed && mode === 'food') {
+    loadFood();
+    if (foodCal) foodCal.refetchEvents();
+  }
   if (!a.enabled || !a.fired || a.dismissed || !a.items.length) return;
   notifyOnce(a);
   // show the pop-up once per day per page load, and never on top of something you're typing into

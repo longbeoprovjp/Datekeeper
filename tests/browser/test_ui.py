@@ -662,3 +662,92 @@ def test_scan_ticks_do_not_come_back_from_an_old_answer(page, server):
     held[0].fulfill(content_type="application/json", body=row % "false")
     page.wait_for_timeout(200)
     expect(page.locator("#shopSummary")).to_contain_text("all done")
+
+
+# ---------- food page, with slow answers ----------
+
+def food_page(page, view="list", **held):
+    out = scan_page(page, **held)                                  # same trick, then on to the food page
+    for routes in out.values():
+        routes.clear()
+    page.goto(f"/?mode=food&foodview={view}")
+    page.wait_for_function("typeof loadShopping === 'function' && typeof mode !== 'undefined' && mode === 'food'")
+    no_alarm(page)
+    return out
+
+
+def test_a_double_tap_adds_food_once(page, server):
+    food_page(page)
+    held = []
+    page.route("**/api/food", lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
+    page.route("**/api/food/types", lambda route: route.abort())   # the save works, the refresh after it doesn't
+    page.evaluate("openFoodAdd()")
+    page.fill("#fdName", "Double tap milk")
+    page.fill("#fdDays", "7")
+    page.evaluate("void submitFood(false), void submitFood(false)")
+    wait_for(page, held)
+    expect(page.locator("#fdSubmit")).to_be_disabled()
+    page.wait_for_timeout(200)
+    assert len(held) == 1
+    held[0].continue_()
+    expect(page.locator("#foodDialog")).not_to_be_visible()
+    expect(page.locator(".food-row", has_text="Double tap milk")).to_have_count(1)
+
+
+def test_a_slow_suggestion_leaves_your_choice_alone(page):
+    food_page(page)
+    held = []
+    page.route("**/api/food/suggest**", lambda route: held.append(route))
+    page.evaluate("openFoodAdd()")
+    page.fill("#fdName", "Chicken")
+    page.press("#fdName", "Tab")
+    wait_for(page, held)
+    page.select_option("#fdPlace", "Freezer")
+    held[0].fulfill(content_type="application/json", body='{"from": "name", "category": "Other", "place": "Pantry", "shelf_days": 5, "open_days": null}')
+    expect(page.locator("#fdDays")).to_have_value("5")
+    expect(page.locator("#fdPlace")).to_have_value("Freezer")
+
+
+def test_a_failed_removal_says_so(page, server):
+    call(server, "POST", "/api/shopping", {"name": "Stubborn jam"})
+    food_page(page, "shop")
+    page.route("**/api/shopping/*", lambda route: route.fulfill(status=500, content_type="application/json", body='{"detail": "disk is full"}')
+               if route.request.method == "DELETE" else route.continue_())
+    page.locator(".shop-row", has_text="Stubborn jam").locator(".shop-x").click()
+    expect(page.locator("#toastText")).to_have_text("disk is full")
+    page.wait_for_timeout(200)
+    expect(page.locator("#toastText")).to_have_text("disk is full")
+
+
+def test_the_shopping_list_keeps_the_newest_answer(page):
+    food_page(page, "shop")
+    held = []
+    page.route("**/api/shopping", lambda route: held.append(route))
+    row = '[{"id": 1, "name": "%s", "category": "Other", "note": "", "done": false}]'
+    page.evaluate("void loadShopping(), void refreshShopCount()")
+    wait_for(page, held, 2)
+    held[1].fulfill(content_type="application/json", body=row % "Newest")
+    expect(page.locator("#shopList")).to_contain_text("Newest")
+    held[0].fulfill(content_type="application/json", body=row % "Older")
+    page.wait_for_timeout(200)
+    expect(page.locator("#shopList")).to_contain_text("Newest")
+
+
+def test_the_saved_type_filter_and_midnight(page, server):
+    add_food(server, "Filter cheese", 6, category="Dairy")
+    add_food(server, "Filter apples", 6, category="Produce")
+    page.goto("/")
+    page.evaluate("store.set('cal.ftypeFood', 'Dairy')")
+    page.route("**/api/food/types", lambda route: (time.sleep(0.4), route.continue_()))   # the list of types comes last
+    page.goto("/?mode=food&foodview=list")
+    expect(page.locator("#foodType")).to_have_value("Dairy")
+    expect(page.locator(".food-row", has_text="Filter apples")).to_have_count(0)
+    expect(page.locator(".food-row", has_text="Filter cheese")).to_have_count(1)
+    page.wait_for_function("foodDay !== null")
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if re.search(r"/api/food\?", r.url) else None)
+    page.evaluate("refreshAlarm()")
+    assert not asked                                               # same day: nothing to redraw
+    page.evaluate("foodDay = '2020-01-01'; refreshAlarm()")
+    page.wait_for_timeout(200)
+    assert len(asked) == 1
