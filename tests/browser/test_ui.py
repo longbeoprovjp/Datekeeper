@@ -555,3 +555,110 @@ def test_the_tour_is_offered_once(browser, server):
     page.wait_for_timeout(300)
     expect(page.locator("#tourcard")).to_have_count(0)
     ctx.close()
+
+
+# ---------- phone scan page, with slow answers ----------
+
+def hold(routes):
+    return lambda route: routes.append(route)
+
+
+def scan_page(page, **held):
+    """Open /scan with some answers held back: held name -> address pattern. Returns {name: [routes]}."""
+    out = {}
+    for name, pattern in held.items():
+        out[name] = []
+        page.route(pattern, hold(out[name]))
+    page.goto("/scan")
+    return out
+
+
+def item(code, name, category="Dairy"):
+    return json.dumps({"code": code, "found": True, "name": name, "category": category, "source": "user",
+                       "suggest": {"category": category, "place": "Fridge", "shelf_days": 7, "open_days": None, "basis": "name"}})
+
+
+def wait_for(page, held, n=1):
+    for _ in range(100):
+        if len(held) >= n:
+            return
+        page.wait_for_timeout(30)
+    raise AssertionError(f"only {len(held)} requests")
+
+
+def test_scan_a_slow_lookup_does_not_replace_the_next_food(page):
+    held = scan_page(page, look="**/api/food/barcode/*")["look"]
+    page.fill("#code", "12345678")
+    page.press("#code", "Enter")
+    wait_for(page, held)
+    page.click("#noCode")
+    page.fill("#fName", "Leftover soup")
+    held[0].fulfill(content_type="application/json", body=item("12345678", "Milk"))
+    page.wait_for_timeout(200)
+    expect(page.locator("#fName")).to_have_value("Leftover soup")
+    expect(page.locator("#pCode")).to_have_text("No barcode")
+    page.click("#cancelBtn")
+    page.fill("#code", "87654321")
+    page.press("#code", "Enter")
+    wait_for(page, held, 2)
+    held[1].fulfill(content_type="application/json", body=item("87654321", "Yogurt"))
+    expect(page.locator("#fName")).to_have_value("Yogurt")
+
+
+def test_scan_the_type_survives_a_slow_list_of_types(page):
+    held = scan_page(page, types="**/api/food/types", look="**/api/food/barcode/*")
+    page.fill("#code", "12345678")
+    page.press("#code", "Enter")
+    wait_for(page, held["look"])
+    held["look"][0].fulfill(content_type="application/json", body=item("12345678", "Milk"))
+    expect(page.locator("#fType")).to_have_value("Dairy")
+    wait_for(page, held["types"])
+    held["types"][0].fulfill(content_type="application/json", body='["Bakery", "Dairy", "Other"]')
+    expect(page.locator("#fType option")).to_have_count(3)
+    expect(page.locator("#fType")).to_have_value("Dairy")
+
+
+def test_scan_a_typed_date_beats_a_late_photo(page):
+    scan_page(page)
+    page.click("#noCode")
+    found = '{lines: ["x"], dates: [{date: "2027-03-04", label: "expiry", text: "03 04 27"}]}'
+    page.evaluate(f"window.before = whenEdits; showDates({found}, false, window.before)")
+    expect(page.locator("#fExp")).to_have_value("2027-03-04")     # nothing typed: filled in
+    page.fill("#fExp", "2027-04-03")
+    page.evaluate(f"showDates({found}, false, window.before)")
+    expect(page.locator("#fExp")).to_have_value("2027-04-03")
+    expect(page.locator("#dateMsg")).to_contain_text("Kept the date you typed")
+    page.click("#dateChoices .chip")
+    expect(page.locator("#fExp")).to_have_value("2027-03-04")
+    page.evaluate(f"showDates({found.replace('expiry', 'made')}, false, whenEdits)")
+    expect(page.locator("#dateMsg")).to_contain_text("Only the date it was made")
+
+
+def test_scan_cancel_waits_for_a_save(page):
+    held = scan_page(page, save="**/api/food")["save"]
+    page.click("#noCode")
+    page.fill("#fName", "Bean soup")
+    page.click("#foodForm button[type=submit]")
+    wait_for(page, held)
+    expect(page.locator("#cancelBtn")).to_be_disabled()
+    held[0].continue_()
+    expect(page.locator("#scanCard")).to_be_visible()
+    expect(page.locator("#recent")).to_contain_text("Bean soup")
+    page.click("#noCode")
+    expect(page.locator("#cancelBtn")).to_be_enabled()
+
+
+def test_scan_ticks_do_not_come_back_from_an_old_answer(page, server):
+    call(server, "POST", "/api/shopping", {"name": "Scan eggs"})
+    page.goto("/scan")
+    page.wait_for_function("typeof loadShop === 'function'")
+    held = []
+    page.route("**/api/shopping", lambda route: held.append(route))
+    page.evaluate("void loadShop(), void loadShop()")
+    wait_for(page, held, 2)
+    row = '[{"id": 1, "name": "Scan eggs", "note": "", "done": %s}]'
+    held[1].fulfill(content_type="application/json", body=row % "true")
+    expect(page.locator("#shopSummary")).to_contain_text("all done")
+    held[0].fulfill(content_type="application/json", body=row % "false")
+    page.wait_for_timeout(200)
+    expect(page.locator("#shopSummary")).to_contain_text("all done")

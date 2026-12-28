@@ -93,8 +93,8 @@ def add_shopping(item: ShopIn):
     with closing(db()) as c:
         c.execute("BEGIN IMMEDIATE")
         item_id, added = _shop_add(c, item.name, item.category, item.note)
-        c.commit()
         row = c.execute("SELECT * FROM shopping WHERE id=?", (item_id,)).fetchone()
+        c.commit()
     return {**_shop_view(row), "added": added}
 
 
@@ -132,8 +132,8 @@ def change_shopping(item_id: int, body: ShopPatch):
              r["note"] if body.note is None else body.note.strip()[:200], done,
              (r["done_on"] or date.today().isoformat()) if done else None, item_id),
         )
-        c.commit()
         row = c.execute("SELECT * FROM shopping WHERE id=?", (item_id,)).fetchone()
+        c.commit()
     return _shop_view(row)
 
 

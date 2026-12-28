@@ -234,12 +234,18 @@ function msg(el, text, kind) { el.textContent = text || ''; el.className = 'msg 
 /* ---------- theme & lists from the main app ---------- */
 let current = null;      // the barcode lookup being added (null when adding by name)
 let lastEdited = 'days'; // which of "Expires on" / "Lasts" was touched last
+let whenEdits = 0;       // goes up when a person changes the date or the days (not when a photo fills them in)
 
 (async () => {
   try { const s = await api('/settings'); if (s.theme === 'light' || s.theme === 'dark') document.documentElement.dataset.theme = s.theme; } catch (_) {}
   try {
     const types = await api('/food/types');
+    const type = $('itemCard').hidden ? null : $('fType').value;
     $('fType').replaceChildren(...types.map(t => new Option(t, t)));
+    if (type != null) {
+      if (!types.includes(type)) $('fType').append(new Option(type, type));
+      $('fType').value = type;
+    }
   } catch (_) {}
   try {
     const members = await api('/members');
@@ -255,9 +261,12 @@ let lastEdited = 'days'; // which of "Expires on" / "Lasts" was touched last
 })();
 
 /* ---------- shopping list ---------- */
+let shopRun = 0;
 async function loadShop() {
+  const run = ++shopRun;
   let items;
   try { items = await api('/shopping'); } catch (_) { return; }
+  if (run !== shopRun) return;
   const left = items.filter(i => !i.done);
   $('shopCard').hidden = !items.length;
   $('shopSummary').textContent = left.length ? `Shopping list · ${left.length} to buy` : 'Shopping list · all done';
@@ -277,6 +286,8 @@ loadShop();
 
 /* ---------- camera ---------- */
 let scanner = null, scanning = false, busy = false;
+let lookupRun = 0;          // goes up with every lookup or other choice: a slow answer for an old one is dropped
+let resumeCamera = false;   // the camera was running when an item was opened: start it again afterwards
 
 function cameraUnavailableReason() {
   if (!window.isSecureContext) return 'The camera only works over HTTPS. Open this page through your https:// address ' +
@@ -287,6 +298,7 @@ function cameraUnavailableReason() {
 }
 
 async function startCamera() {
+  resumeCamera = false;
   const why = cameraUnavailableReason();
   if (why) { msg($('camMsg'), why, 'warn'); return; }
   msg($('camMsg'), '');
@@ -315,13 +327,14 @@ async function stopCamera() {
   $('camBtn').querySelector('span').textContent = 'Start camera';
 }
 
-$('camBtn').onclick = () => (scanning ? stopCamera() : startCamera());
+$('camBtn').onclick = () => { resumeCamera = false; return scanning ? stopCamera() : startCamera(); };
 
 function onCode(text) {
   if (busy || !$('itemCard').hidden) return;    // one item at a time
   const code = String(text).replace(/\D/g, '');
   if (code.length < 6 || code.length > 14) return;
   if (navigator.vibrate) navigator.vibrate(60);
+  if (scanning) resumeCamera = true;
   stopCamera();
   lookup(code);
 }
@@ -332,21 +345,28 @@ $('codeForm').onsubmit = e => {
   const code = $('code').value.replace(/\D/g, '');
   if (code.length < 6 || code.length > 14) { msg($('camMsg'), 'A barcode is 6 to 14 digits.', 'warn'); return; }
   msg($('camMsg'), '');
+  if (scanning) resumeCamera = true;
+  stopCamera();
   lookup(code);
 };
 
-$('noCode').onclick = () => { stopCamera(); showItem(null); };
+$('noCode').onclick = () => { if (scanning) resumeCamera = true; stopCamera(); showItem(null); };
 
 /* ---------- look up and fill the form ---------- */
 async function lookup(code) {
+  const run = ++lookupRun;
   busy = true;
   $('code').value = code;
   try {
-    showItem(await api('/food/barcode/' + code));
+    const info = await api('/food/barcode/' + code);
+    if (run !== lookupRun) return;
+    showItem(info, true);
   } catch (e) {
+    if (run !== lookupRun) return;
     msg($('camMsg'), e.message, 'bad');
+  } finally {
+    if (run === lookupRun) busy = false;
   }
-  busy = false;
 }
 
 function setWhen(days) {
@@ -355,7 +375,8 @@ function setWhen(days) {
   lastEdited = 'days';
 }
 
-function showItem(info) {
+function showItem(info, fromLookup = false) {
+  if (!fromLookup) { ++lookupRun; busy = false; }
   current = info;
   $('scanCard').hidden = true;
   $('itemCard').hidden = false;
@@ -392,11 +413,13 @@ function showItem(info) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-$('fExp').oninput = () => {
+$('fExp').oninput = e => {
+  if (e) whenEdits++;
   lastEdited = 'date';
   $('fDays').value = $('fExp').value ? Math.max(0, dayDiff(today(), $('fExp').value)) : '';
 };
-$('fDays').oninput = () => {
+$('fDays').oninput = e => {
+  if (e) whenEdits++;
   lastEdited = 'days';
   $('fExp').value = $('fDays').value !== '' ? addDays(today(), +$('fDays').value) : '';
 };
@@ -442,6 +465,7 @@ $('recogInput').onchange = async () => {
   const file = $('recogInput').files[0];
   $('recogInput').value = '';
   if (!file) return;
+  if (scanning) resumeCamera = true;
   stopCamera();
   msg($('recogMsg'), 'Looking at the photo...', 'ok');
   $('recogBtn').disabled = true;
@@ -526,7 +550,7 @@ function fmtCandidate(c) {
     : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function showDates(body, fromPart) {
+function showDates(body, fromPart, edits) {
   clearDateResults();
   const found = body.dates || [];
   if (body.lines && body.lines.length) {
@@ -549,13 +573,22 @@ function showDates(body, fromPart) {
     b.onclick = () => { pickDate(c, b); if (c.order) storeSet('scan.order', c.order); };   // learn which way round dates are written
     $('dateChoices').append(b);
   }
-  if (found[0].label !== 'made') pickDate(found[0], $('dateChoices').firstChild);
+  if (found[0].label === 'made') {
+    msg($('dateMsg'), 'Only the date it was made or packed was found. Set the expiry date yourself.', 'warn');
+    return;
+  }
+  if (edits !== whenEdits) {
+    msg($('dateMsg'), 'Kept the date you typed. Tap one of these to use it instead.', 'ok');
+    return;
+  }
+  pickDate(found[0], $('dateChoices').firstChild);
   msg($('dateMsg'), (found.length > 1 ? 'Filled in the most likely date - tap another if it\'s wrong.' : 'Filled in the date.') +
     ' Check it against the package.', 'ok');
 }
 
 async function readDate(part) {
   const run = photoRun;
+  const edits = whenEdits;
   $('photoBtn').disabled = $('picRead').disabled = true;
   msg($('dateMsg'), part ? 'Reading the selected part...' : 'Reading the date...', 'ok');
   try {
@@ -564,7 +597,7 @@ async function readDate(part) {
     const body = await postPhoto('/food/read-date?order=' + (storeGet('scan.order') || 'MDY'), blob);
     if (run !== photoRun) return;
     if (!part && body.cleaned) { cleanedUrl = body.cleaned; showPic(true); }
-    showDates(body, !!part);
+    showDates(body, !!part, edits);
   } catch (e) {
     if (run !== photoRun) return;
     msg($('dateMsg'), 'Couldn\'t read the photo: ' + e.message, 'bad');
@@ -644,6 +677,7 @@ $('zoomClose').onclick = () => { $('zoom').hidden = true; };
 $('fFor').onchange = () => { try { localStorage.setItem('scan.for', $('fFor').value); } catch (_) {} };
 
 function backToScan(restartCamera) {
+  ++lookupRun; busy = false;
   current = null;
   $('itemCard').hidden = true;
   $('scanCard').hidden = false;
@@ -652,10 +686,12 @@ function backToScan(restartCamera) {
   clearPhoto();
   if (restartCamera) startCamera();
 }
-$('cancelBtn').onclick = () => backToScan(scanner != null);
+$('cancelBtn').onclick = () => backToScan(resumeCamera);
 
+let saving = false;
 $('foodForm').onsubmit = async e => {
   e.preventDefault();
+  if (saving) return;
   const body = {
     name: $('fName').value.trim(),
     category: $('fType').value,
@@ -668,7 +704,9 @@ $('foodForm').onsubmit = async e => {
   if (lastEdited === 'date' && $('fExp').value) body.expires_on = $('fExp').value;
   else if ($('fDays').value !== '') body.shelf_days = +$('fDays').value;
   else if ($('fExp').value) body.expires_on = $('fExp').value;
+  saving = true;
   const btn = e.submitter; if (btn) btn.disabled = true;
+  $('cancelBtn').disabled = true;
   try {
     const res = await api('/food', { method: 'POST', body: JSON.stringify(body) });
     const li = document.createElement('li');
@@ -682,11 +720,14 @@ $('foodForm').onsubmit = async e => {
     li.append(n, d);
     $('recent').prepend(li);
     $('recentCard').hidden = false;
-    backToScan(scanner != null);
+    backToScan(resumeCamera);
   } catch (err) {
     msg($('pMsg'), err.message, 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+    $('cancelBtn').disabled = false;
+    saving = false;
   }
-  if (btn) btn.disabled = false;
 };
 
 // Desktop with a USB/Bluetooth barcode scanner: be ready to receive the digits straight away
